@@ -10,11 +10,13 @@
 // the model sees exactly the context the real turn loop would assemble.
 
 import {
+  applyTurn,
   assembleContext,
   createVersion,
 } from "@yammer/core";
 import {
   initialState,
+  READ_VERSION_CONTINUE_CUE,
   type Action,
   type ActionType,
   type AppState,
@@ -42,6 +44,10 @@ export interface EvalCase {
   priorTexts?: string[];
   /** A dialog to present as already open (close_dialog / restore-from-history cases). */
   openDialog?: DialogKind;
+  /** A version the model already opened, as in the follow-up turn after read_version. */
+  readVersionSeq?: number;
+  /** What the user said in earlier turns, shown as recent chat. */
+  earlierUserMessages?: string[];
   /** Extra documents in the user's library, for load-by-name style cases. */
   otherDocuments?: { id: string; name: string }[];
   /** The user's spoken command, as it would arrive from STT. */
@@ -161,12 +167,60 @@ function stateForCase(c: EvalCase): AppState {
     undoStack: history.map((v) => v.id),
     undoCursor: history.length - 1,
     openDialog: c.openDialog ?? null,
+    readVersion:
+      c.readVersionSeq === undefined
+        ? null
+        : { seq: c.readVersionSeq, text: history[c.readVersionSeq]!.fullText },
+    chat: (c.earlierUserMessages ?? []).map((text, i) => ({
+      kind: "user_message" as const,
+      id: `u${i}`,
+      at: FIXED_AT,
+      text,
+    })),
     // Where a live session's cursor sits: after the last edit, i.e. the end.
     cursor: c.docText.length,
     listening: "listening",
     documentScroll: { firstVisibleLine: 1, lastVisibleLine: lineCount, totalLines: lineCount },
   });
 }
+
+/** The document text after the real reducer applies `actions` to `c`'s state. */
+function textAfter(c: EvalCase, actions: Action[]): string {
+  let n = 0;
+  const result = applyTurn(stateForCase(c), { actions }, {
+    newId: () => `eval-${++n}`,
+    now: () => FIXED_AT,
+    author: "ai",
+  });
+  ensure(!result.error, `applying the actions failed: ${result.error}`);
+  return result.state.activeDocument!.text;
+}
+
+const METHODS_RESTORE = {
+  docText: "Intro stays as it is.\nThe methods section was rewritten and the user dislikes the new wording.",
+  priorTexts: ["Intro stays as it is.\nThe methods section, original wording the user prefers."],
+  openDialog: "history" as const,
+  request: "Put just the methods paragraph back the way it was in the earlier version.",
+};
+
+const restoreFollowUp: EvalCase = {
+  name: "the turn after read_version restores just that paragraph from the opened version",
+  docText: METHODS_RESTORE.docText,
+  priorTexts: METHODS_RESTORE.priorTexts,
+  openDialog: METHODS_RESTORE.openDialog,
+  readVersionSeq: 0,
+  earlierUserMessages: [METHODS_RESTORE.request],
+  transcript: READ_VERSION_CONTINUE_CUE,
+  assert: ({ actions }) => {
+    ensureAbsent(actions, "read_version", "the version is already open; it must not read again");
+    ensureAbsent(actions, "restore_version", "a one-paragraph restore must not restore the whole version");
+    const text = textAfter(restoreFollowUp, actions);
+    ensure(
+      text === METHODS_RESTORE.priorTexts[0],
+      `the document should read the earlier wording, got ${JSON.stringify(text)}`,
+    );
+  },
+};
 
 /** The SituationalContext the live suite renders into the user message for `c`. */
 export function contextForCase(c: EvalCase): SituationalContext {
@@ -383,21 +437,19 @@ export const cases: EvalCase[] = [
   },
   {
     name: "restoring one paragraph to an earlier version first reads that version (read_version v0)",
-    docText:
-      "Intro stays as it is.\nThe methods section was rewritten and the user dislikes the new wording.",
-    priorTexts: [
-      "Intro stays as it is.\nThe methods section, original wording the user prefers.",
-    ],
-    openDialog: "history",
-    transcript: "Put just the methods paragraph back the way it was in the earlier version.",
+    docText: METHODS_RESTORE.docText,
+    priorTexts: METHODS_RESTORE.priorTexts,
+    openDialog: METHODS_RESTORE.openDialog,
+    transcript: METHODS_RESTORE.request,
     assert: ({ actions }) => {
       // The old wording is not in context, so the prompt's two-step applies: load it
-      // now, restore_fragment next turn. A whole-document restore_version is wrong.
+      // now, restore_fragment in the follow-up turn. A whole-document restore_version is wrong.
       const read = pick(actions, "read_version");
       ensure(read.seq === 0, `read_version should open v0 (the earlier version), got v${read.seq}`);
       ensureAbsent(actions, "restore_version", "a one-paragraph restore must not restore the whole version");
     },
   },
+  restoreFollowUp,
   {
     name: "\"rename this to X\" becomes a rename_document carrying the new name",
     docText: "Some notes that currently live under a placeholder name.",

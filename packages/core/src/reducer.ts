@@ -48,6 +48,12 @@ export interface ReduceResult {
   error?: string;
 }
 
+/** A multi-action result that also says which actions failed. */
+export interface TurnResult extends ReduceResult {
+  /** One per input action, in order: null if it applied, else why it was refused. */
+  actionErrors: (string | null)[];
+}
+
 const MAX_SUMMARY = 40;
 
 function truncate(text: string): string {
@@ -343,7 +349,7 @@ export function applyAction(
           ...state,
           readVersion: { seq: target.seq, text: target.fullText },
         },
-        effects: [],
+        effects: [{ type: "continue_turn", reason: "read_version" }],
       };
     }
 
@@ -557,15 +563,11 @@ export function applyAction(
       return { state: next, effects: [{ type: "run_research", queries: action.queries }] };
     }
 
-    case "download_diagnostics": {
-      if (!state.activeDocument) {
-        return errorResult(state, ctx, "No document is open to export diagnostics for.");
-      }
+    case "download_diagnostics":
       return {
         state,
-        effects: [{ type: "download_diagnostics", documentId: state.activeDocument.id }],
+        effects: [{ type: "download_diagnostics", documentId: state.activeDocument ? state.activeDocument.id : null }],
       };
-    }
 
   }
 }
@@ -579,19 +581,21 @@ export function applyActions(
   state: AppState,
   actions: Action[],
   ctx: Ctx,
-): ReduceResult {
+): TurnResult {
   let current = state;
   const effects: Effect[] = [];
-  const errors: string[] = [];
+  const actionErrors: (string | null)[] = [];
   for (const action of actions) {
     const result = applyAction(current, action, ctx);
     current = result.state;
     effects.push(...result.effects);
-    if (result.error) errors.push(result.error);
+    actionErrors.push(result.error ?? null);
   }
+  const errors = actionErrors.filter((e) => e !== null);
   return {
     state: current,
     effects,
+    actionErrors,
     ...(errors.length ? { error: errors.join("; ") } : {}),
   };
 }
@@ -601,7 +605,7 @@ export function applyTurn(
   state: AppState,
   response: LlmResponse,
   ctx: Ctx,
-): ReduceResult {
+): TurnResult {
   let current = state;
   if (response.chatMessage) {
     current = withChat(current, {

@@ -207,6 +207,9 @@ export type Effect =
   | { type: "load_documents"; sort: SortKey }
   | { type: "rename_document"; documentId: string; name: string }
   | { type: "run_research"; queries: string[] }
+  // The model loaded something into context it must act on (an opened version):
+  // run one follow-up turn after this one, so the user need not speak again.
+  | { type: "continue_turn"; reason: "read_version" }
   | {
       type: "scroll_to";
       target: "document" | "chat";
@@ -218,7 +221,13 @@ export type Effect =
   | { type: "export_document"; documentId: string; format: "md" | "docx" }
   | { type: "play_sfx"; sound: SfxSound }
   | { type: "persist_settings"; settings: Settings }
-  | { type: "download_diagnostics"; documentId: string };
+  // null = no document open: the log covers just this session's turns.
+  | { type: "download_diagnostics"; documentId: string | null };
+
+/** The transcript of the follow-up turn a continue_turn effect runs (shared so the
+ * live eval sends exactly what the app sends). */
+export const READ_VERSION_CONTINUE_CUE =
+  "(The version you opened is now shown under \"Opened version\". Now fulfill my ORIGINAL request in the conversation above, using its exact text -- e.g. restore_fragment. Do not read it again.)";
 
 export const defaultSettings: Settings = {
   theme: "system",

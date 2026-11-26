@@ -8,7 +8,7 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { LlmProvider, SearchProvider } from "@yammer/shared";
-import { versionSchema } from "@yammer/shared";
+import { turnOutcomeSchema, versionSchema } from "@yammer/shared";
 import {
   DuplicateNameError,
   isUniqueViolation,
@@ -28,6 +28,7 @@ import {
 } from "../auth/google";
 import { handleTurn } from "./turn";
 import { handleResearch } from "./research";
+import { buildDiagnostics } from "./diagnostics";
 import { exportDocument } from "./export";
 import { sanitizeFilename, settingsSchema, sortKeySchema } from "./validation";
 import { debugLog } from "../debug";
@@ -338,25 +339,30 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     return c.body(file.body);
   });
 
-  app.get("/api/documents/:id/diagnostics", async (c) => {
+  // The diagnostic log (diagnostics.ts). documentId is optional: with none open,
+  // the log covers just the current session.
+  app.get("/api/diagnostics", async (c) => {
     const user = requireUser(c);
-    const id = c.req.param("id");
-    const doc = await repos.documents.get(user.id, id);
-    if (!doc) return c.json({ error: "not found" }, 404);
-    const [turns, versions] = await Promise.all([
-      repos.turns.listForDocument(user.id, id),
-      repos.versions.listForDocument(user.id, id),
-    ]);
-    c.header(
-      "Content-Disposition",
-      `attachment; filename="${sanitizeFilename(doc.name)}-diagnostics.json"`,
-    );
-    return c.json({
-      generatedAt: new Date().toISOString(),
-      document: doc,
-      turns,
-      versions,
-    });
+    const sessionId = c.req.query("sessionId");
+    if (!sessionId) return c.json({ error: "sessionId is required" }, 400);
+    const documentId = c.req.query("documentId") || null;
+    const log = await buildDiagnostics(repos, user.id, documentId, sessionId);
+    if (!log) return c.json({ error: "not found" }, 404);
+    const name = log.document ? sanitizeFilename(log.document.name) : "session";
+    c.header("Content-Disposition", `attachment; filename="${name}-diagnostics.json"`);
+    return c.json(log);
+  });
+
+  // What the client did with a turn's response (see TurnOutcome).
+  app.post("/api/turns/:id/outcome", async (c) => {
+    const user = requireUser(c);
+    const parsed = turnOutcomeSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "invalid turn outcome", detail: parsed.error.issues }, 400);
+    }
+    const found = await repos.turns.setOutcome(user.id, c.req.param("id"), parsed.data);
+    if (!found) return c.json({ error: "not found" }, 404);
+    return c.json({ ok: true });
   });
 
   // -- LLM turn loop + research ------------------------------------------

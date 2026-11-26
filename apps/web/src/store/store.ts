@@ -11,19 +11,21 @@ import type {
   Settings,
   SfxSound,
   SttProvider,
+  TurnOutcome,
   Usage,
   Version,
 } from "@yammer/shared";
 import type { Sfx } from "../voice/interfaces";
-import { initialState } from "@yammer/shared";
+import { initialState, READ_VERSION_CONTINUE_CUE } from "@yammer/shared";
 import {
   applyAction,
   applyTurn,
   assembleContext,
+  commonChatPrefix,
   parseAction,
   parseLlmResponse,
 } from "@yammer/core";
-import type { Ctx } from "@yammer/core";
+import type { Ctx, ReduceResult } from "@yammer/core";
 import type { ApiClient, PersistUndo } from "../api/client";
 import { copyToClipboard, downloadFile, playSfx } from "./browser-effects";
 import { reportClientDebug } from "../util/debug";
@@ -154,6 +156,8 @@ export interface StoreDeps {
   stt: SttProvider;
   now?: () => string;
   newId?: () => string;
+  /** Groups this page load's turns in the server's turn log. Defaults to a fresh id. */
+  sessionId?: string;
   initial?: Partial<AppState>;
   /** Backoff before retrying a failed persist (ms), by 0-based attempt index.
    * Overridable so tests can drop the delays. */
@@ -190,6 +194,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         ? crypto.randomUUID()
         : `id-${++idCounter}-${Math.random().toString(36).slice(2)}`);
   const now = deps.now ?? (() => new Date().toISOString());
+  const sessionId = deps.sessionId ?? newId();
   let scrollNonce = 0;
   /** A tap-to-start that arrived before the voice pipeline was ready; run on
    * setVoiceReady(true) so an early tap is never a lost no-op. */
@@ -476,7 +481,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       set((s) => ({ app: { ...s.app, documents } }));
     }
 
-    async function handleResearch(queries: string[]): Promise<void> {
+    async function handleResearch(queries: string[], turnId: string | null): Promise<void> {
       // The reducer already pushed "Searching the web…" when the research action
       // ran; stage the next status before the (single) server round-trip that
       // reads + digests, then land the digested note as a research entry. Its
@@ -485,7 +490,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       set({ researching: true });
       try {
         pushEntry({ kind: "thinking", id: newId(), at: now(), status: "Reading results…" });
-        const { note, usage } = await deps.api.research(queries);
+        const { note, usage } = await deps.api.research(queries, { sessionId, turnId });
         pushEntry({ kind: "research", id: newId(), at: now(), summary: note });
         set((s) => ({ usages: [...s.usages, usage] }));
       } finally {
@@ -520,22 +525,29 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       downloadFile(`${safeName}.docx`, blob, blob.type);
     }
 
-    async function handleDiagnostics(documentId: string): Promise<void> {
-      // GET the authoritative diagnostic log from the server (transcripts -> raw
-      // LLM responses -> actions + full version history) and trigger a browser
-      // file download. A failure surfaces through runGuarded into the chat/voice
-      // error channel rather than silently dropping.
-      const blob = await deps.api.getDiagnostics(documentId);
-      const doc = get().app.activeDocument;
-      const base =
-        doc && doc.id === documentId
-          ? doc.name.replace(/[^\w.-]+/g, "_") || "document"
-          : "diagnostics";
-      downloadFile(
-        `${base}-diagnostics.json`,
-        blob,
-        blob.type || "application/json",
-      );
+    async function handleDiagnostics(documentId: string | null): Promise<void> {
+      // Commit and save everything first, so the server's log covers this moment.
+      await turnSettled;
+      await outcomeSent;
+      flushKeyboardEdit();
+      await drainPromise;
+      const serverLog = await deps.api.getDiagnostics(sessionId, documentId);
+      const app = get().app;
+      const log = {
+        ...serverLog,
+        // What only the browser knows: the whole chat as displayed (errors and
+        // status lines included) and anything not yet saved.
+        client: {
+          sessionId,
+          activeDocumentId: app.activeDocument ? app.activeDocument.id : null,
+          cursor: app.cursor,
+          chat: app.chat,
+          unsavedVersions: persistQueue.map((item) => item.version),
+        },
+      };
+      const doc = app.activeDocument;
+      const base = doc ? doc.name.replace(/[^\w.-]+/g, "_") || "document" : "session";
+      downloadFile(`${base}-diagnostics.json`, JSON.stringify(log, null, 2), "application/json");
     }
 
     function applyListening(state: AppState["listening"]): void {
@@ -587,7 +599,18 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             );
             break;
           case "run_research":
-            runGuarded("Research", () => handleResearch(effect.queries));
+            {
+              const turnId = currentTurnId;
+              runGuarded("Research", () => handleResearch(effect.queries, turnId));
+            }
+            break;
+          case "continue_turn":
+            // Queued, not run here: this fires mid-turn, and turns never overlap.
+            // One-shot: a follow-up that reads again does not chain another.
+            if (!inReadContinuation) {
+              readContinuationPending = true;
+              kickTurns();
+            }
             break;
           case "scroll_to":
             set({
@@ -629,7 +652,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       }
     }
 
-    function applyResponse(response: LlmResponse, usage?: Usage): void {
+    function applyResponse(response: LlmResponse, usage?: Usage): (string | null)[] {
       const prevDocId = get().app.activeDocument?.id;
       const result = applyTurn(get().app, response, ctxFor("ai"));
       // The spend meter is per-document: switching or creating a document (id
@@ -641,7 +664,54 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         lastError: result.error ?? null,
       }));
       runEffects(result.effects);
+      return result.actionErrors;
     }
+
+    /** Apply one action to the live state (the body of dispatch). */
+    function applyOne(action: Action, author: Author): ReduceResult {
+      const prevDocId = get().app.activeDocument?.id;
+      const result = applyAction(get().app, action, ctxFor(author));
+      const docChanged = result.state.activeDocument?.id !== prevDocId;
+      set((s) => ({
+        app: result.state,
+        lastError: result.error ?? null,
+        ...(docChanged ? { usages: [] } : {}),
+      }));
+      runEffects(result.effects);
+      return result;
+    }
+
+    // -- Turn log bookkeeping ----------------------------------------------
+    // The previous turn sent this session and the chat it carried, so the next
+    // turn tells the server how much of that chat it repeats (the log stores only
+    // the new lines). Updated when a request is sent, whatever its fate.
+    let lastSent: { turnId: string; chat: { role: string; text: string }[] } | null = null;
+    // The turn being applied, so a research run it starts is logged against it.
+    let currentTurnId: string | null = null;
+    // Settle when the in-flight turn finishes and when its outcome report lands, so
+    // a diagnostics download the turn itself asked for still includes that turn.
+    let turnSettled: Promise<void> = Promise.resolve();
+    let outcomeSent: Promise<void> = Promise.resolve();
+
+    function reportOutcome(
+      turnId: string,
+      actions: TurnOutcome["actions"],
+      responseError?: string,
+    ): void {
+      const doc = get().app.activeDocument;
+      const outcome: TurnOutcome = {
+        actions,
+        ...(responseError !== undefined ? { responseError } : {}),
+        documentIdAfter: doc ? doc.id : null,
+        documentVersionIdAfter: doc ? doc.currentVersionId : null,
+      };
+      outcomeSent = deps.api.reportTurnOutcome(turnId, outcome).catch((err) => {
+        surfaceError(`Recording the turn outcome failed: ${errMessage(err)}`);
+      });
+    }
+
+    const statusOf = (error: string | null): TurnOutcome["actions"][number] =>
+      error === null ? { status: "applied" } : { status: "rejected", error };
 
     // -- Serialized voice turns --------------------------------------------
     // Utterances run through a FIFO queue, one turn fully committed before the
@@ -665,6 +735,9 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
     // Guards the post-research auto-continue against looping (a continuation turn
     // that itself researches must not spawn another continuation).
     let continuationInFlight = false;
+    // The read_version follow-up turn (see the continue_turn effect).
+    let readContinuationPending = false;
+    let inReadContinuation = false;
 
     // -- Keyboard-edit grouping --------------------------------------------
     // Direct keyboard edits update the live text instantly (setDocumentText) but are
@@ -708,7 +781,20 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
 
     async function processTurns(): Promise<void> {
       try {
-        while (pendingUtterances.length > 0) {
+        while (pendingUtterances.length > 0 || readContinuationPending) {
+          // The follow-up finishes the request already made, so it runs before
+          // anything spoken meanwhile.
+          if (readContinuationPending) {
+            readContinuationPending = false;
+            inReadContinuation = true;
+            try {
+              const anchorId = get().app.chat.at(-1)?.id ?? "";
+              await runTurn(READ_VERSION_CONTINUE_CUE, new Set(), anchorId);
+            } finally {
+              inReadContinuation = false;
+            }
+            continue;
+          }
           const batch = pendingUtterances.splice(0, pendingUtterances.length);
           const combined = batch.map((u) => u.text).join("\n");
           const batchIds = new Set(batch.map((u) => u.id));
@@ -741,8 +827,13 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         workingAnchorId: anchorId,
         sttPhase: "sending",
       });
+      let settle!: () => void;
+      turnSettled = new Promise((resolve) => (settle = resolve));
 
       try {
+        // The model (and the turn log) must see committed text: an open keyboard
+        // group would leave the document ahead of its head version.
+        flushKeyboardEdit();
         const app = get().app;
         // Exclude this turn's own just-added messages from the recent-chat history;
         // they are the transcript, not prior context (avoids sending them twice).
@@ -751,7 +842,8 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             ? { ...app, chat: app.chat.filter((e) => !batchIds.has(e.id)) }
             : app,
         );
-        const documentId = app.activeDocument?.id;
+        const documentId = app.activeDocument ? app.activeDocument.id : null;
+        const documentVersionId = app.activeDocument ? app.activeDocument.currentVersionId : null;
 
         // A turn can fail two ways -- the request itself (network / 502 upstream) or
         // an invalid model response -- and BOTH warrant a couple of retries: a
@@ -760,11 +852,35 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         // bug is diagnosable rather than a bare "expected string, received null".
         for (let attempt = 1; attempt <= MAX_TURN_ATTEMPTS; attempt++) {
           const last = attempt >= MAX_TURN_ATTEMPTS;
+          const turnId = newId();
           const turnReq = {
             transcript: text,
             context,
-            ...(documentId !== undefined ? { documentId } : {}),
+            turnId,
+            sessionId,
+            prevTurnId: lastSent ? lastSent.turnId : null,
+            chatKeep: lastSent ? commonChatPrefix(lastSent.chat, context.recentChat) : 0,
+            documentId,
+            documentVersionId,
             ...(sttSeconds !== undefined ? { sttSeconds } : {}),
+          };
+          lastSent = { turnId, chat: context.recentChat };
+          currentTurnId = turnId;
+          // Per raw action, by position: what happened when the store applied it.
+          const actionStatuses: TurnOutcome["actions"] = [];
+          const applyRaw = (raw: unknown) => {
+            const pa = parseAction(raw);
+            if (!pa.ok) {
+              actionStatuses.push({ status: "invalid", error: pa.error });
+              return pa;
+            }
+            try {
+              actionStatuses.push(statusOf(applyOne(pa.action, "ai").error ?? null));
+            } catch (err) {
+              actionStatuses.push({ status: "rejected", error: errMessage(err) });
+              throw err;
+            }
+            return pa;
           };
           const streaming = typeof deps.api.turnStreaming === "function";
           // Streaming-apply bookkeeping (per attempt; streaming never retries).
@@ -803,18 +919,16 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
                 onChat: showStreamingChat,
                 onAction: (raw) => {
                   streamedActionEvents += 1;
-                  const pa = parseAction(raw);
-                  if (!pa.ok) {
-                    // eslint-disable-next-line no-console
-                    console.error(`[turn] skipped a malformed streamed action: ${pa.error}`, raw);
-                    surfaceError(`An AI action couldn't be applied and was skipped: ${pa.error}`);
-                    return;
-                  }
                   // A throw from applying an action must NOT propagate to the request
                   // retry -- earlier actions already applied, and retrying would
                   // double-apply them. Surface and move on.
                   try {
-                    get().dispatch(pa.action, "ai");
+                    const pa = applyRaw(raw);
+                    if (!pa.ok) {
+                      // eslint-disable-next-line no-console
+                      console.error(`[turn] skipped a malformed streamed action: ${pa.error}`, raw);
+                      surfaceError(`An AI action couldn't be applied and was skipped: ${pa.error}`);
+                    }
                   } catch (err) {
                     surfaceError(`Applying an AI action failed: ${errMessage(err)}`);
                   }
@@ -844,10 +958,10 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             // whole-envelope retry -- valid actions are already committed versions.
             const all = Array.isArray(result.actions) ? result.actions : [];
             for (let k = streamedActionEvents; k < all.length; k++) {
-              const pa = parseAction(all[k]);
-              if (pa.ok) get().dispatch(pa.action, "ai");
+              applyRaw(all[k]);
             }
             set((s) => ({ usages: [...s.usages, result.usage] }));
+            reportOutcome(turnId, actionStatuses);
             if (all.length > 0 || chatStarted) sfx("receive");
             return;
           }
@@ -857,7 +971,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             actions: result.actions,
           });
           if (parsed.ok) {
-            applyResponse(parsed.response, result.usage);
+            reportOutcome(turnId, applyResponse(parsed.response, result.usage).map(statusOf));
             // A soft chirp when the AI responds with an action or a message, so the
             // user knows their turn landed without watching the sidebar.
             if (parsed.response.actions.length > 0 || parsed.response.chatMessage) {
@@ -869,6 +983,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
           // Invalid response: it was still billed, so record usage; log the raw
           // envelope (console -- the model's actual output) for troubleshooting.
           set((s) => ({ usages: [...s.usages, result.usage], lastError: parsed.error }));
+          reportOutcome(turnId, [], parsed.error);
           // eslint-disable-next-line no-console
           console.error(
             `[turn] invalid LLM response (attempt ${attempt}/${MAX_TURN_ATTEMPTS}): ${parsed.error}`,
@@ -889,7 +1004,9 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       } catch (err) {
         surfaceError(`Turn failed: ${errMessage(err)}`);
       } finally {
+        currentTurnId = null;
         set({ sttPhase: "idle", workingAnchorId: null });
+        settle();
       }
     }
 
@@ -986,18 +1103,12 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       },
 
       dispatch(action, author = "user") {
-        const prevDocId = get().app.activeDocument?.id;
-        const result = applyAction(get().app, action, ctxFor(author));
-        const docChanged = result.state.activeDocument?.id !== prevDocId;
-        set((s) => ({
-          app: result.state,
-          lastError: result.error ?? null,
-          ...(docChanged ? { usages: [] } : {}),
-        }));
-        runEffects(result.effects);
+        applyOne(action, author);
       },
 
-      applyResponse,
+      applyResponse(response, usage) {
+        applyResponse(response, usage);
+      },
 
       updateSettings(patch) {
         // Route settings-dialog changes through the same update_settings action

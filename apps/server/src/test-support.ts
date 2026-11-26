@@ -9,7 +9,7 @@
 // $-params ourselves and reshape pg-mem's object rows into the positional arrays
 // drizzle expects (using the field order pg-mem reports for each SELECT).
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { newDb } from "pg-mem";
 import { drizzle } from "drizzle-orm/pg-proxy";
@@ -25,10 +25,12 @@ import { schema } from "./db/schema";
 import { createRepos, type Database, type Repos } from "./db/repos";
 import { signSession, SESSION_COOKIE } from "./auth/session";
 
-const INIT_SQL = readFileSync(
-  new URL("../drizzle/0000_init.sql", import.meta.url),
-  "utf8",
-);
+// Every migration, applied in filename order (the same order as on a real database).
+const MIGRATIONS_DIR = new URL("../drizzle/", import.meta.url);
+const MIGRATION_SQL = readdirSync(MIGRATIONS_DIR)
+  .filter((f) => f.endsWith(".sql"))
+  .sort()
+  .map((f) => readFileSync(new URL(f, MIGRATIONS_DIR), "utf8"));
 
 /** Render a drizzle-supplied parameter as a SQL literal for pg-mem. drizzle only
  * ever passes primitives (jsonb is pre-serialized to a JSON string), so quoting
@@ -57,7 +59,7 @@ export interface CreateTestDbOptions {
 
 export function createTestDb(opts: CreateTestDbOptions = {}): TestContext {
   const mem = newDb();
-  mem.public.none(INIT_SQL);
+  for (const sql of MIGRATION_SQL) mem.public.none(sql);
 
   const db: Database = drizzle(
     async (sqlText, params) => {

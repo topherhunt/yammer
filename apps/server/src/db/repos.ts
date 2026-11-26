@@ -4,7 +4,7 @@
 // the API route handlers depend on.
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { createVersion } from "@yammer/core";
 import {
@@ -13,10 +13,18 @@ import {
   type DocumentMeta,
   type Settings,
   type SortKey,
-  type Usage,
+  type TurnOutcome,
   type Version,
 } from "@yammer/shared";
-import { documents, schema, turns, users, versions } from "./schema";
+import {
+  documents,
+  promptTexts,
+  researchRuns,
+  schema,
+  turns,
+  users,
+  versions,
+} from "./schema";
 
 /**
  * The drizzle handle the repos run against. Widened from the concrete
@@ -62,23 +70,11 @@ export interface User {
   settings: Settings;
 }
 
-/**
- * Append-only diagnostic + chat log row. Powers the chat sidebar, the spend
- * meter (SUM(usage) over a document's turns), and the diagnostic-log download.
- */
-export interface Turn {
-  id: string;
-  userId: string;
-  documentId: string;
-  createdAt: string;
-  transcript: string;
-  sttMeta: unknown;
-  llmModel: string;
-  llmRawResponse: unknown;
-  actions: unknown[];
-  chatMessage?: string;
-  usage: Usage;
-}
+/** One logged LLM request (see drizzle/0001_turn_log.sql). */
+export type Turn = typeof turns.$inferSelect;
+export type NewTurn = Omit<Turn, "userId" | "outcome">;
+export type ResearchRun = typeof researchRuns.$inferSelect;
+export type NewResearchRun = Omit<ResearchRun, "userId">;
 
 export interface UsersRepo {
   findById(id: string): Promise<User | null>;
@@ -128,8 +124,25 @@ export interface VersionsRepo {
 }
 
 export interface TurnsRepo {
-  listForDocument(userId: string, documentId: string): Promise<Turn[]>;
-  append(userId: string, turn: Turn): Promise<Turn>;
+  append(userId: string, turn: NewTurn): Promise<Turn>;
+  get(userId: string, turnId: string): Promise<Turn | null>;
+  /** Record what the client did with the response. False if no such turn. */
+  setOutcome(userId: string, turnId: string, outcome: TurnOutcome): Promise<boolean>;
+  /** Every session that ran a turn against the document. */
+  sessionIdsForDocument(userId: string, documentId: string): Promise<string[]>;
+  /** All turns of the given sessions, oldest first. */
+  listForSessions(userId: string, sessionIds: string[]): Promise<Turn[]>;
+}
+
+export interface PromptTextsRepo {
+  /** Store a prompt text under its hash (a no-op if already stored). */
+  ensure(hash: string, text: string): Promise<void>;
+  getMany(hashes: string[]): Promise<Record<string, string>>;
+}
+
+export interface ResearchRunsRepo {
+  append(userId: string, run: NewResearchRun): Promise<ResearchRun>;
+  listForSessions(userId: string, sessionIds: string[]): Promise<ResearchRun[]>;
 }
 
 export interface SettingsRepo {
@@ -143,6 +156,8 @@ export interface Repos {
   documents: DocumentsRepo;
   versions: VersionsRepo;
   turns: TurnsRepo;
+  promptTexts: PromptTextsRepo;
+  researchRuns: ResearchRunsRepo;
   settings: SettingsRepo;
 }
 
@@ -151,7 +166,6 @@ export interface Repos {
 type UserRow = typeof users.$inferSelect;
 type DocumentRow = typeof documents.$inferSelect;
 type VersionRow = typeof versions.$inferSelect;
-type TurnRow = typeof turns.$inferSelect;
 
 function toUser(row: UserRow): User {
   return {
@@ -190,23 +204,6 @@ function toVersion(row: VersionRow): Version {
     version.restoredFromVersionId = row.restoredFromVersionId;
   }
   return version;
-}
-
-function toTurn(row: TurnRow): Turn {
-  const turn: Turn = {
-    id: row.id,
-    userId: row.userId,
-    documentId: row.documentId,
-    createdAt: row.createdAt,
-    transcript: row.transcript,
-    sttMeta: row.sttMeta,
-    llmModel: row.llmModel,
-    llmRawResponse: row.llmRawResponse,
-    actions: row.actions,
-    usage: row.usage,
-  };
-  if (row.chatMessage !== null) turn.chatMessage = row.chatMessage;
-  return turn;
 }
 
 // -- Repository construction ----------------------------------------------
@@ -569,35 +566,80 @@ export function createRepos(db: Database): Repos {
   };
 
   const turnsRepo: TurnsRepo = {
-    async listForDocument(userId, documentId) {
-      const rows = await db
-        .select()
-        .from(turns)
-        .where(
-          and(eq(turns.userId, userId), eq(turns.documentId, documentId)),
-        )
-        .orderBy(asc(turns.createdAt));
-      return rows.map(toTurn);
-    },
-
     async append(userId, turn) {
       const inserted = await db
         .insert(turns)
-        .values({
-          id: turn.id,
-          userId,
-          documentId: turn.documentId,
-          createdAt: turn.createdAt,
-          transcript: turn.transcript,
-          sttMeta: turn.sttMeta ?? null,
-          llmModel: turn.llmModel,
-          llmRawResponse: turn.llmRawResponse ?? null,
-          actions: turn.actions,
-          chatMessage: turn.chatMessage ?? null,
-          usage: turn.usage,
-        })
+        .values({ ...turn, userId, outcome: null })
         .returning();
-      return toTurn(inserted[0]!);
+      return inserted[0]!;
+    },
+
+    async get(userId, turnId) {
+      const rows = await db
+        .select()
+        .from(turns)
+        .where(and(eq(turns.userId, userId), eq(turns.id, turnId)));
+      return rows[0] ?? null;
+    },
+
+    async setOutcome(userId, turnId, outcome) {
+      const updated = await db
+        .update(turns)
+        .set({ outcome })
+        .where(and(eq(turns.userId, userId), eq(turns.id, turnId)))
+        .returning({ id: turns.id });
+      return updated.length === 1;
+    },
+
+    async sessionIdsForDocument(userId, documentId) {
+      const rows = await db
+        .selectDistinct({ sessionId: turns.sessionId })
+        .from(turns)
+        .where(and(eq(turns.userId, userId), eq(turns.documentId, documentId)));
+      return rows.map((r) => r.sessionId);
+    },
+
+    async listForSessions(userId, sessionIds) {
+      if (sessionIds.length === 0) return [];
+      return db
+        .select()
+        .from(turns)
+        .where(and(eq(turns.userId, userId), inArray(turns.sessionId, sessionIds)))
+        .orderBy(asc(turns.createdAt));
+    },
+  };
+
+  const promptTextsRepo: PromptTextsRepo = {
+    async ensure(hash, text) {
+      await db
+        .insert(promptTexts)
+        .values({ hash, text, createdAt: new Date().toISOString() })
+        .onConflictDoNothing();
+    },
+
+    async getMany(hashes) {
+      if (hashes.length === 0) return {};
+      const rows = await db.select().from(promptTexts).where(inArray(promptTexts.hash, hashes));
+      return Object.fromEntries(rows.map((r) => [r.hash, r.text]));
+    },
+  };
+
+  const researchRunsRepo: ResearchRunsRepo = {
+    async append(userId, run) {
+      const inserted = await db
+        .insert(researchRuns)
+        .values({ ...run, userId })
+        .returning();
+      return inserted[0]!;
+    },
+
+    async listForSessions(userId, sessionIds) {
+      if (sessionIds.length === 0) return [];
+      return db
+        .select()
+        .from(researchRuns)
+        .where(and(eq(researchRuns.userId, userId), inArray(researchRuns.sessionId, sessionIds)))
+        .orderBy(asc(researchRuns.createdAt));
     },
   };
 
@@ -630,6 +672,8 @@ export function createRepos(db: Database): Repos {
     documents: documentsRepo,
     versions: versionsRepo,
     turns: turnsRepo,
+    promptTexts: promptTextsRepo,
+    researchRuns: researchRunsRepo,
     settings: settingsRepo,
   };
 }

@@ -3,9 +3,14 @@
 //   that DIGESTS to a notebook note. Only the digested note leaves this handler --
 //   raw page text is never returned or persisted (enforced here, not by prompt).
 // All network goes through the injected SearchProvider + LlmProvider (mocked in tests).
+// Every request, failed or not, writes one research_runs row: the queries, the
+// result URLs, which pages were read (size only) and the note.
 
+import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import type { SearchResult, Usage } from "@yammer/shared";
+import type { ResearchTrace } from "../db/schema";
+import { sha256 } from "./turn-log";
 import type { RouteDeps } from "./routes";
 import { requireUser } from "../auth/session";
 import { debugLog } from "../debug";
@@ -23,7 +28,7 @@ export async function handleResearch(
   c: Context,
   deps: RouteDeps,
 ): Promise<Response> {
-  requireUser(c);
+  const user = requireUser(c);
   const body = (await c.req.json().catch(() => null)) as unknown;
 
   // Bounded fan-out: 1..MAX_RESEARCH_QUERIES queries, each 1..MAX length. This is
@@ -38,7 +43,33 @@ export async function handleResearch(
       400,
     );
   }
-  const queries = parsed.data.queries;
+  const { queries, sessionId, turnId } = parsed.data;
+  const trace: ResearchTrace = { results: [], pages: [], searchErrors: [] };
+  const researchPrompt = buildResearchPrompt();
+  const promptHash = sha256(researchPrompt);
+  const model = llmModel();
+  const logRun = async (
+    end: { note: string; usage: Usage } | { error: string; usage?: Usage },
+  ) => {
+    const digested = "note" in end;
+    await deps.repos.researchRuns.append(user.id, {
+      id: randomUUID(),
+      sessionId,
+      turnId,
+      createdAt: new Date().toISOString(),
+      queries,
+      trace,
+      promptHash: trace.pages.some((p) => "chars" in p) ? promptHash : null,
+      llmModel: trace.pages.some((p) => "chars" in p) ? model : null,
+      note: digested ? end.note : null,
+      usage: end.usage ?? null,
+      error: digested ? null : end.error,
+    });
+  };
+  const fail = async (status: 404 | 502, error: string, usage?: Usage) => {
+    await logRun({ error, ...(usage ? { usage } : {}) });
+    return c.json({ error }, status);
+  };
 
   // Search each query; dedupe results by URL, preserving first-seen order. A search
   // provider rejection is surfaced as a 502 (mirrors handleTurn's LLM-failure path)
@@ -46,7 +77,6 @@ export async function handleResearch(
   // it never received.
   const seen = new Set<string>();
   const collected: SearchResult[] = [];
-  const searchErrors: string[] = [];
   // Tolerant per query: one query's search failing (e.g. a transient Tavily 503)
   // must not sink the whole request when other queries succeed.
   for (const query of queries) {
@@ -61,22 +91,23 @@ export async function handleResearch(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       debugLog("research", { stage: "search", query, error: message });
-      searchErrors.push(message);
+      trace.searchErrors.push({ query, error: message });
     }
   }
+  trace.results = collected.map((r) => ({ title: r.title, url: r.url }));
   // Only a hard failure if EVERY search failed and nothing came back.
   if (collected.length === 0) {
-    if (searchErrors.length > 0) {
-      return c.json({ error: `web search failed: ${searchErrors[0]}` }, 502);
+    if (trace.searchErrors.length > 0) {
+      return fail(502, `web search failed: ${trace.searchErrors[0]!.error}`);
     }
-    return c.json({ error: "no search results found" }, 404);
+    return fail(404, "no search results found");
   }
 
   // Pick the top pages (heuristic top-K; the digest step below is the load-bearing
   // "never dump raw pages" guarantee).
   const picked = collected.slice(0, MAX_PAGES);
   if (picked.length === 0) {
-    return c.json({ error: "no search results found" }, 404);
+    return fail(404, "no search results found");
   }
 
   // Fetch full content (inline from Tavily/Exa when present, else a fetch call). A
@@ -89,29 +120,27 @@ export async function handleResearch(
       const content = r.content ?? (await deps.search.fetchContent(r.url));
       if (content && content.trim()) {
         pages.push({ title: r.title, url: r.url, content });
+        trace.pages.push({ url: r.url, chars: content.length });
+      } else {
+        trace.pages.push({ url: r.url, error: "empty content" });
       }
     } catch (err) {
-      debugLog("research", {
-        stage: "fetch",
-        url: r.url,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const message = err instanceof Error ? err.message : String(err);
+      debugLog("research", { stage: "fetch", url: r.url, error: message });
+      trace.pages.push({ url: r.url, error: message });
     }
   }
   if (pages.length === 0) {
-    return c.json(
-      { error: "no page content could be fetched from the search results" },
-      502,
-    );
+    return fail(502, "no page content could be fetched from the search results");
   }
 
   // One summarization call that digests the pages into a single note. A provider
   // failure here is a 502 too (nothing usable to return).
-  const model = llmModel();
+  await deps.repos.promptTexts.ensure(promptHash, researchPrompt);
   let llmResult;
   try {
     llmResult = await deps.llm.complete({
-      system: buildResearchPrompt(),
+      system: researchPrompt,
       messages: [
         { role: "user", content: renderResearchInput(queries, pages) },
       ],
@@ -120,14 +149,21 @@ export async function handleResearch(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     debugLog("research", { stage: "digest", error: message });
-    return c.json({ error: `research digest failed: ${message}` }, 502);
+    return fail(502, `research digest failed: ${message}`);
   }
+
+  const usage: Usage = {
+    sttSeconds: 0,
+    inputTokens: llmResult.usage.inputTokens,
+    cachedInputTokens: llmResult.usage.cachedInputTokens,
+    outputTokens: llmResult.usage.outputTokens,
+  };
 
   // An empty/whitespace digest means the model returned nothing usable: surface it
   // as an explicit 502 (a bad upstream response), not an opaque thrown 500.
   const note = (llmResult.chatMessage ?? "").trim();
   if (!note) {
-    return c.json({ error: "research digest returned an empty note" }, 502);
+    return fail(502, "research digest returned an empty note", usage);
   }
   // Log the successful result so the debug file is complete (the digested note is
   // otherwise only visible in the chat sidebar).
@@ -138,12 +174,7 @@ export async function handleResearch(
     note,
   });
 
-  const usage: Usage = {
-    sttSeconds: 0,
-    inputTokens: llmResult.usage.inputTokens,
-    cachedInputTokens: llmResult.usage.cachedInputTokens,
-    outputTokens: llmResult.usage.outputTokens,
-  };
+  await logRun({ note, usage });
 
   // Return only the digested note + source references. Never the raw page text.
   return c.json({

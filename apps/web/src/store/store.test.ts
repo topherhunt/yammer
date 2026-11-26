@@ -47,6 +47,7 @@ function makeStore(
     api,
     stt,
     newId: () => `id-${++n}`,
+    sessionId: "session-1",
     now: () => "2026-01-01T00:00:00.000Z",
     initial: config.initial ?? openDocState,
     // Drop the backoff in tests; the retry semantics are what we assert, not wall time.
@@ -166,6 +167,47 @@ describe("submitTranscript turn loop", () => {
     expect(store.getState().researching).toBe(false); // spinner flag cleared
   });
 
+  it("re-invokes the model after read_version so a one-paragraph restore finishes without the user speaking again", async () => {
+    // v0 had the wording the user wants back; v1 (current) rewrote it.
+    const v1 = createVersion({
+      id: "v1",
+      createdAt: "2026-01-01T00:00:01.000Z",
+      documentId: "d1",
+      parent: createV,
+      author: "ai",
+      kind: "edit",
+      newText: "the dog sat",
+      summary: "Edit 1",
+    });
+    const responses = [
+      { actions: [{ type: "read_version", seq: 0 }], usage, raw: {} },
+      { actions: [{ type: "restore_fragment", seq: 0, find: "dog", replace: "cat" }], usage, raw: {} },
+      // A continuation that reads again must NOT spawn another turn.
+      { actions: [{ type: "read_version", seq: 0 }], usage, raw: {} },
+    ];
+    const { store, api } = makeStore({
+      initial: {
+        activeDocument: { id: "d1", name: "Doc", text: "the dog sat", currentVersionId: "v1", currentSeq: 1 },
+        history: [createV, v1],
+        undoStack: ["v0", "v1"],
+        undoCursor: 1,
+      },
+      api: { turnResponder: () => responses[api.turnRequests.length - 1]! },
+    });
+
+    await store.getState().submitTranscript("put the animal back the way it was");
+    for (let i = 0; i < 6; i++) await flush();
+
+    expect(api.turnRequests).toHaveLength(2);
+    // The follow-up sees the version it asked for, and the user's request in the chat.
+    const follow = api.turnRequests[1]!;
+    expect(follow.context.openedVersion).toMatchObject({ seq: 0 });
+    expect(follow.context.openedVersion!.numberedText).toContain("the cat sat");
+    expect(JSON.stringify(follow.context.recentChat)).toContain("put the animal back");
+    expect(store.getState().app.activeDocument?.text).toBe("the cat sat");
+    expect(store.getState().workingAnchorId).toBeNull();
+  });
+
   it("skips a malformed streamed action + surfaces it, applying the valid ones (no whole-turn retry)", async () => {
     let calls = 0;
     const { store } = makeStore({
@@ -195,6 +237,107 @@ describe("submitTranscript turn loop", () => {
     expect(state.app.activeDocument?.text).toBe("the cat sat ok"); // the valid action applied
     expect(state.app.chat.some((e) => e.kind === "error")).toBe(true); // the bad one surfaced
     expect(state.usages).toHaveLength(1); // billed once
+  });
+});
+
+describe("turn log ids and outcomes", () => {
+  it("chains turns in one session and sends only how much of the previous chat repeats", async () => {
+    const { store, api } = makeStore({
+      api: { turnResponder: () => ({ chatMessage: "Sure.", actions: [], usage, raw: {} }) },
+    });
+    await store.getState().submitTranscript("first");
+    await store.getState().submitTranscript("second");
+
+    const [t1, t2] = api.turnRequests;
+    expect(t1).toMatchObject({ sessionId: "session-1", prevTurnId: null, chatKeep: 0, documentId: "d1", documentVersionId: "v0" });
+    expect(t2).toMatchObject({ sessionId: "session-1", prevTurnId: t1!.turnId, documentId: "d1" });
+    // Turn 2's chat starts with everything turn 1 sent.
+    expect(t2!.chatKeep).toBe(t1!.context.recentChat.length);
+    expect(t2!.context.recentChat.length).toBeGreaterThan(t1!.context.recentChat.length);
+    expect(t2!.turnId).not.toBe(t1!.turnId);
+  });
+
+  it("sends null document ids when no document is open", async () => {
+    const { store, api } = makeStore({ initial: { ...openDocState, activeDocument: null, history: [] } });
+    await store.getState().submitTranscript("hello");
+    expect(api.turnRequests[0]).toMatchObject({ documentId: null, documentVersionId: null });
+  });
+
+  it("names the head version the model saw after committing keyboard typing", async () => {
+    const { store, api } = makeStore();
+    store.getState().setDocumentText("the cat sat typed");
+    await store.getState().submitTranscript("ok");
+    const sent = api.turnRequests[0]!;
+    const head = store.getState().app.history.find((v) => v.id === sent.documentVersionId);
+    expect(head!.fullText).toBe("the cat sat typed");
+  });
+
+  it("reports each action's fate by position: applied, rejected by the reducer, or invalid", async () => {
+    const { store, api } = makeStore({
+      api: {
+        turnResponder: () => ({
+          actions: [
+            { type: "insert_text", position: "end", text: " ok" },
+            { type: "edit_text", edits: [{ find: "no such text", replace: "x" }] },
+            { type: "not_a_real_action" },
+          ],
+          usage,
+          raw: {},
+        }),
+      },
+    });
+    await store.getState().submitTranscript("do three things");
+    await flush();
+
+    expect(api.turnOutcomes).toHaveLength(1);
+    const { turnId, outcome } = api.turnOutcomes[0]!;
+    expect(turnId).toBe(api.turnRequests[0]!.turnId);
+    expect(outcome.actions.map((a) => a.status)).toEqual(["applied", "rejected", "invalid"]);
+    expect(outcome.actions[1]!.error).toMatch(/no such text/);
+    const doc = store.getState().app.activeDocument!;
+    expect(outcome).toMatchObject({ documentIdAfter: "d1", documentVersionIdAfter: doc.currentVersionId });
+  });
+
+  it("reports outcomes on the non-streaming path too, and a response error for an invalid envelope", async () => {
+    const { store, api } = makeStore({
+      api: {
+        turnResponses: [
+          { actions: "not an array" as unknown as unknown[], usage, raw: {} },
+          { actions: [{ type: "insert_text", position: "end", text: " ok" }], usage, raw: {} },
+        ],
+      },
+    });
+    (api as { turnStreaming?: unknown }).turnStreaming = undefined;
+    await store.getState().submitTranscript("go");
+    await flush();
+
+    expect(api.turnOutcomes.map((o) => o.outcome.responseError !== undefined)).toEqual([true, false]);
+    expect(api.turnOutcomes[1]!.outcome.actions).toEqual([{ status: "applied" }]);
+    // The retry is its own logged turn, chained to the failed attempt.
+    expect(api.turnRequests[1]!.prevTurnId).toBe(api.turnRequests[0]!.turnId);
+  });
+
+  it("logs research started by a turn against that turn, and UI-started research against none", async () => {
+    let calls = 0;
+    const { store, api } = makeStore({
+      api: {
+        turnResponder: () => {
+          calls += 1;
+          return calls === 1
+            ? { actions: [{ type: "research", queries: ["q"] }], usage, raw: {} }
+            : { actions: [], usage, raw: {} };
+        },
+      },
+    });
+    await store.getState().submitTranscript("look it up");
+    for (let i = 0; i < 6; i++) await flush();
+    store.getState().dispatch({ type: "research", queries: ["by hand"] });
+    for (let i = 0; i < 6; i++) await flush();
+
+    expect(api.researchLogIds).toEqual([
+      { sessionId: "session-1", turnId: api.turnRequests[0]!.turnId },
+      { sessionId: "session-1", turnId: null },
+    ]);
   });
 });
 
@@ -646,11 +789,12 @@ describe("serialized voice turns", () => {
       api,
       stt: new MockStt(),
       now: () => "2026-01-01T00:00:00.000Z",
+      sessionId: "session-1",
       newId: () => {
         n += 1;
-        // Call 1 mints the user_message id; call 2 is the reducer minting the new
-        // version -- throw there so applyTurn throws mid-turn.
-        if (n === 2) throw new Error("reducer boom");
+        // Call 1 mints the user_message id, call 2 the turn id; call 3 is the
+        // reducer minting the new version -- throw there so applyTurn throws mid-turn.
+        if (n === 3) throw new Error("reducer boom");
         return `id-${n}`;
       },
       initial: openDocState,
@@ -721,35 +865,108 @@ describe("research turn UX", () => {
 });
 
 describe("diagnostic-log download", () => {
-  it("GETs the diagnostic log for the active document and triggers a file download", async () => {
-    const createURL = vi.fn((_blob: Blob) => "blob:diag");
-    const revokeURL = vi.fn();
-    (URL as unknown as { createObjectURL: unknown }).createObjectURL = createURL;
-    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = revokeURL;
-    const downloads: string[] = [];
+  interface DiagnosticsFile {
+    sessions: unknown;
+    client: { sessionId: string; activeDocumentId: string | null; chat: unknown; unsavedVersions: unknown };
+  }
+
+  /** Capture what downloadFile hands the browser: the file name and its JSON. */
+  async function captureDownload(run: () => Promise<void>) {
+    const blobs: Blob[] = [];
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = (blob: Blob) => {
+      blobs.push(blob);
+      return "blob:diag";
+    };
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = () => {};
+    const names: string[] = [];
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(function (this: HTMLAnchorElement) {
-        downloads.push(this.download);
+        names.push(this.download);
       });
-
     try {
-      const { store, api } = makeStore({ initial: openDocState });
-      store.getState().dispatch({ type: "download_diagnostics" });
-      await flush();
-
-      // The server endpoint was hit for the active document...
-      expect(api.diagnosticsRequests).toEqual(["d1"]);
-      // ...and a blob object URL + anchor download were triggered.
-      expect(createURL).toHaveBeenCalledTimes(1);
-      expect(createURL.mock.calls[0]![0]).toBeInstanceOf(Blob);
-      expect(downloads).toEqual(["Doc-diagnostics.json"]);
-      expect(store.getState().app.chat.some((e) => e.kind === "error")).toBe(false);
+      await run();
+      const files = await Promise.all(
+        blobs.map(
+          (b) =>
+            new Promise<DiagnosticsFile>((resolve, reject) => {
+              // jsdom's Blob has no .text(); FileReader is its supported reader.
+              const reader = new FileReader();
+              reader.onload = () => resolve(JSON.parse(String(reader.result)) as DiagnosticsFile);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsText(b);
+            }),
+        ),
+      );
+      return { names, files };
     } finally {
       clickSpy.mockRestore();
       delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
       delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
     }
+  }
+
+  it("downloads the server's log for this session + document, plus the client's chat and unsaved state", async () => {
+    const serverLog = { format: "yammer-diagnostics/2", sessions: [{ sessionId: "session-1", timeline: [] }] };
+    const { store, api } = makeStore({ initial: openDocState, api: { diagnostics: serverLog } });
+    const { names, files } = await captureDownload(async () => {
+      store.getState().dispatch({ type: "download_diagnostics" });
+      for (let i = 0; i < 4; i++) await flush();
+    });
+
+    expect(api.diagnosticsRequests).toEqual([{ sessionId: "session-1", documentId: "d1" }]);
+    expect(names).toEqual(["Doc-diagnostics.json"]);
+    const file = files[0]!;
+    expect(file.sessions).toEqual(serverLog.sessions);
+    expect(file.client.sessionId).toBe("session-1");
+    expect(file.client.activeDocumentId).toBe("d1");
+    expect(file.client.chat).toEqual(store.getState().app.chat);
+    expect(file.client.unsavedVersions).toEqual([]);
+    expect(store.getState().app.chat.some((e) => e.kind === "error")).toBe(false);
+  });
+
+  it("works with no document open, naming the file after the session", async () => {
+    const { store, api } = makeStore({ initial: { ...openDocState, activeDocument: null, history: [] } });
+    const { names } = await captureDownload(async () => {
+      store.getState().dispatch({ type: "download_diagnostics" });
+      for (let i = 0; i < 4; i++) await flush();
+    });
+    expect(api.diagnosticsRequests).toEqual([{ sessionId: "session-1", documentId: null }]);
+    expect(names).toEqual(["session-diagnostics.json"]);
+  });
+
+  it("commits and saves pending keyboard typing before fetching the log", async () => {
+    const { store, api } = makeStore({ initial: openDocState });
+    store.getState().setDocumentText("the cat sat typed");
+    let savedBeforeFetch: string[] = [];
+    const fetchLog = api.getDiagnostics.bind(api);
+    api.getDiagnostics = (sessionId, documentId) => {
+      savedBeforeFetch = api.persistedVersions.map((v) => v.fullText);
+      return fetchLog(sessionId, documentId);
+    };
+    await captureDownload(async () => {
+      store.getState().dispatch({ type: "download_diagnostics" });
+      for (let i = 0; i < 4; i++) await flush();
+    });
+    expect(savedBeforeFetch).toContain("the cat sat typed");
+  });
+
+  it("waits for the turn that asked for the download to finish and report its outcome", async () => {
+    const { store, api } = makeStore({
+      initial: openDocState,
+      api: { turnResponder: () => ({ actions: [{ type: "download_diagnostics" }], usage, raw: {} }) },
+    });
+    let outcomesAtFetch = -1;
+    const fetchLog = api.getDiagnostics.bind(api);
+    api.getDiagnostics = (sessionId, documentId) => {
+      outcomesAtFetch = api.turnOutcomes.length;
+      return fetchLog(sessionId, documentId);
+    };
+    await captureDownload(async () => {
+      await store.getState().submitTranscript("download the diagnostic log");
+      for (let i = 0; i < 4; i++) await flush();
+    });
+    expect(outcomesAtFetch).toBe(1);
   });
 
   it("surfaces an error in the chat channel when the diagnostics download fails", async () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { assembleContext } from "./context-assembler";
+import {
+  assembleContext,
+  commonChatPrefix,
+  compactContext,
+  rebuildContext,
+} from "./context-assembler";
 import { applyAction } from "./reducer";
 import { docState, makeCtx } from "./test-helpers";
 
@@ -64,5 +69,64 @@ describe("assembleContext", () => {
     const ctx = assembleContext(state);
     expect(ctx.openedVersion?.seq).toBe(2);
     expect(ctx.openedVersion?.numberedText).toContain("line a");
+  });
+});
+
+describe("compactContext / rebuildContext", () => {
+  function editedState() {
+    const ctx = makeCtx("ai");
+    let state = docState("one\ntwo", {
+      chat: [
+        { kind: "user_message", id: "m1", at: "t", text: "make it three lines" },
+        { kind: "ai_message", id: "m2", at: "t", text: "Done." },
+      ],
+    });
+    state = applyAction(state, { type: "insert_text", position: "end", text: "\nthree" }, ctx).state;
+    state = applyAction(state, { type: "edit_text", edits: [{ find: "two", replace: "TWO" }] }, ctx).state;
+    return applyAction(state, { type: "read_version", seq: 1 }, ctx).state;
+  }
+
+  it("keeps no document, history or chat text in the compact form", () => {
+    const compact = compactContext(assembleContext(editedState()));
+    const json = JSON.stringify(compact);
+    expect(json).not.toContain("numberedText");
+    expect(json).not.toContain("Created document"); // the history list
+    expect(json).not.toContain("make it"); // the chat
+    expect(compact.openedVersionSeq).toBe(1);
+    expect(compact.document?.lineCount).toBe(3);
+  });
+
+  it("rebuilds the exact context from the versions and the chat", () => {
+    const state = editedState();
+    const original = assembleContext(state);
+    const rebuilt = rebuildContext(compactContext(original), state.history, original.recentChat);
+    expect(rebuilt).toEqual(original);
+  });
+
+  it("rebuilds a no-document context from an empty history", () => {
+    const original = assembleContext(docState("x", { activeDocument: null, history: [] }));
+    expect(rebuildContext(compactContext(original), [], [])).toEqual(original);
+  });
+
+  it("throws when the opened version is missing rather than guessing", () => {
+    const state = editedState();
+    const compact = compactContext(assembleContext(state));
+    expect(() => rebuildContext(compact, state.history.slice(0, 1), [])).toThrow(/opened version v1/);
+  });
+});
+
+describe("commonChatPrefix", () => {
+  const a = { role: "user", text: "a" };
+  const b = { role: "assistant", text: "b" };
+  const c = { role: "user", text: "c" };
+
+  it("counts the shared leading lines", () => {
+    expect(commonChatPrefix([a, b], [a, b, c])).toBe(2);
+    expect(commonChatPrefix([a, b, c], [a, c])).toBe(1);
+    expect(commonChatPrefix([], [a])).toBe(0);
+  });
+
+  it("treats a role change as a different line", () => {
+    expect(commonChatPrefix([a], [{ role: "assistant", text: "a" }])).toBe(0);
   });
 });

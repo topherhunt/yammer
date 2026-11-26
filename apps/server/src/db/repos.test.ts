@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createVersion } from "@yammer/core";
 import { defaultSettings, type Version } from "@yammer/shared";
 import { createTestDb, seedUser } from "../test-support";
-import { DuplicateNameError, isUniqueViolation } from "./repos";
+import { DuplicateNameError, isUniqueViolation, type NewTurn } from "./repos";
 import { documents as documentsTable, versions as versionsTable } from "./schema";
 import { eq } from "drizzle-orm";
 
@@ -229,31 +229,83 @@ describe("write atomicity (version append + document create)", () => {
   });
 });
 
+/** A logged turn with neutral defaults. */
+function newTurn(overrides: Partial<NewTurn> & { id: string; sessionId: string }): NewTurn {
+  return {
+    prevTurnId: null,
+    documentId: null,
+    documentVersionId: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    transcript: "hello",
+    sttMeta: null,
+    context: {
+      document: null,
+      visible: null,
+      openDialog: null,
+      activePanel: "document",
+      listening: "listening",
+      chatSummary: "",
+      openedVersionSeq: null,
+    },
+    chatKeep: 0,
+    chatAdded: [],
+    systemPromptHash: "sys",
+    envelopeSchemaHash: "env",
+    userMessageHash: "msg",
+    llmModel: "claude-haiku-5-5",
+    llmRawResponse: null,
+    chatMessage: null,
+    actions: [],
+    usage: null,
+    error: null,
+    ...overrides,
+  };
+}
+
 describe("TurnsRepo", () => {
-  it("appends turns and lists them oldest-first for a document", async () => {
+  it("lists the turns of the given sessions oldest-first", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
-    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    await repos.turns.append(user.id, newTurn({ id: "t2", sessionId: "s1", createdAt: "2026-01-01T00:00:02.000Z" }));
+    await repos.turns.append(user.id, newTurn({ id: "t1", sessionId: "s1", createdAt: "2026-01-01T00:00:01.000Z" }));
+    await repos.turns.append(user.id, newTurn({ id: "t3", sessionId: "s2" }));
+    await repos.turns.append(user.id, newTurn({ id: "t4", sessionId: "s3" }));
 
-    await repos.turns.append(user.id, {
-      id: "t1",
-      userId: user.id,
-      documentId: doc.id,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      transcript: "add a title",
-      sttMeta: { seconds: 2 },
-      llmModel: "gpt-5.6-luna",
-      llmRawResponse: { ok: true },
-      actions: [{ type: "insert_text" }],
-      chatMessage: "done",
-      usage: { sttSeconds: 2, inputTokens: 100, cachedInputTokens: 0, outputTokens: 20 },
-    });
+    const turns = await repos.turns.listForSessions(user.id, ["s1", "s2"]);
+    expect(turns.map((t) => t.id)).toEqual(["t3", "t1", "t2"]);
+    expect(turns[0]!.context.listening).toBe("listening");
+  });
 
-    const turns = await repos.turns.listForDocument(user.id, doc.id);
-    expect(turns).toHaveLength(1);
-    expect(turns[0]!.transcript).toBe("add a title");
-    expect(turns[0]!.usage.inputTokens).toBe(100);
-    expect(turns[0]!.actions).toEqual([{ type: "insert_text" }]);
+  it("finds every session that ran a turn against a document", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    await repos.turns.append(user.id, newTurn({ id: "t1", sessionId: "s1", documentId: "d1" }));
+    await repos.turns.append(user.id, newTurn({ id: "t2", sessionId: "s1", documentId: "d1" }));
+    await repos.turns.append(user.id, newTurn({ id: "t3", sessionId: "s2", documentId: "d1" }));
+    await repos.turns.append(user.id, newTurn({ id: "t4", sessionId: "s3", documentId: "d2" }));
+
+    expect((await repos.turns.sessionIdsForDocument(user.id, "d1")).sort()).toEqual(["s1", "s2"]);
+  });
+
+  it("records an outcome on an existing turn and reports a missing one", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    await repos.turns.append(user.id, newTurn({ id: "t1", sessionId: "s1" }));
+    const outcome = { actions: [{ status: "applied" as const }], documentIdAfter: null, documentVersionIdAfter: null };
+
+    expect(await repos.turns.setOutcome(user.id, "t1", outcome)).toBe(true);
+    expect((await repos.turns.get(user.id, "t1"))!.outcome).toEqual(outcome);
+    expect(await repos.turns.setOutcome(user.id, "nope", outcome)).toBe(false);
+  });
+});
+
+describe("PromptTextsRepo", () => {
+  it("stores each text once under its hash", async () => {
+    const { repos } = createTestDb();
+    await repos.promptTexts.ensure("h1", "first");
+    await repos.promptTexts.ensure("h1", "first");
+    await repos.promptTexts.ensure("h2", "second");
+    expect(await repos.promptTexts.getMany(["h1", "h2", "h3"])).toEqual({ h1: "first", h2: "second" });
   });
 });
 
@@ -281,17 +333,19 @@ describe("per-user isolation (a hard invariant)", () => {
       alice.id,
       await nextVersion(repos, alice.id, aliceDoc.id, "secret text"),
     );
-    await repos.turns.append(alice.id, {
-      id: "at1",
-      userId: alice.id,
-      documentId: aliceDoc.id,
+    await repos.turns.append(alice.id, newTurn({ id: "at1", sessionId: "as1", documentId: aliceDoc.id }));
+    await repos.researchRuns.append(alice.id, {
+      id: "ar1",
+      sessionId: "as1",
+      turnId: "at1",
       createdAt: "2026-01-01T00:00:00.000Z",
-      transcript: "alice only",
-      sttMeta: null,
-      llmModel: "gpt-5.6-luna",
-      llmRawResponse: null,
-      actions: [],
-      usage: { sttSeconds: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+      queries: ["q"],
+      trace: { results: [], pages: [], searchErrors: [] },
+      promptHash: null,
+      llmModel: null,
+      note: null,
+      usage: null,
+      error: "no search results found",
     });
 
     // Bob sees none of Alice's data.
@@ -299,12 +353,16 @@ describe("per-user isolation (a hard invariant)", () => {
     expect(await repos.documents.get(bob.id, aliceDoc.id)).toBeNull();
     expect(await repos.documents.findByName(bob.id, "Alice Doc")).toBeNull();
     expect(await repos.versions.listForDocument(bob.id, aliceDoc.id)).toEqual([]);
-    expect(await repos.turns.listForDocument(bob.id, aliceDoc.id)).toEqual([]);
+    expect(await repos.turns.sessionIdsForDocument(bob.id, aliceDoc.id)).toEqual([]);
+    expect(await repos.turns.listForSessions(bob.id, ["as1"])).toEqual([]);
+    expect(await repos.turns.get(bob.id, "at1")).toBeNull();
+    expect(await repos.researchRuns.listForSessions(bob.id, ["as1"])).toEqual([]);
     expect(await repos.versions.get(bob.id, `v-secret text`)).toBeNull();
 
     // Alice still sees her own.
     expect((await repos.documents.get(alice.id, aliceDoc.id))?.text).toBe("secret text");
-    expect(await repos.turns.listForDocument(alice.id, aliceDoc.id)).toHaveLength(1);
+    expect(await repos.turns.listForSessions(alice.id, ["as1"])).toHaveLength(1);
+    expect(await repos.researchRuns.listForSessions(alice.id, ["as1"])).toHaveLength(1);
   });
 
   it("does not let one user rename another user's document", async () => {

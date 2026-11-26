@@ -205,6 +205,11 @@ describe("read_version", () => {
     expect(state.readVersion).toEqual({ seq: 0, text: "original" });
   });
 
+  it("asks the edge to continue the turn so the model acts on what it read", () => {
+    const { effects } = applyAction(docState("original"), { type: "read_version", seq: 0 }, makeCtx("ai"));
+    expect(effects).toEqual([{ type: "continue_turn", reason: "read_version" }]);
+  });
+
   it("errors on an unknown version seq and leaves nothing read", () => {
     const { state } = applyAction(
       docState("x"),
@@ -315,6 +320,21 @@ describe("applyActions (best-effort turns)", () => {
     expect(error).toMatch(/not found/); // failure surfaced explicitly
     expect(effectTypes(effects)).toContain("persist_version"); // from the ok edit
     expect(effectTypes(effects)).toContain("scroll_to"); // later ok action still ran
+  });
+
+  it("reports which action failed, by position", () => {
+    const { actionErrors } = applyActions(
+      docState("the cat sat"),
+      [
+        { type: "edit_text", edits: [{ find: "cat", replace: "dog" }] },
+        { type: "edit_text", edits: [{ find: "zzz", replace: "!" }] },
+        { type: "close_dialog" },
+      ],
+      makeCtx("ai"),
+    );
+    expect(actionErrors[0]).toBeNull();
+    expect(actionErrors[1]).toMatch(/not found/);
+    expect(actionErrors[2]).toBeNull();
   });
 
   it("never discards dictated text because a later unrelated edit fails", () => {
@@ -491,5 +511,18 @@ describe("applyTurn", () => {
     // append-only invariant: the original create version is still first
     expect(state.history[0]?.id).toBe("v0");
     expect(state.history.length).toBeGreaterThan(start.history.length);
+  });
+});
+
+describe("download_diagnostics", () => {
+  it("names the open document in the effect", () => {
+    const { effects } = applyAction(docState("hi"), { type: "download_diagnostics" }, makeCtx("user"));
+    expect(effects).toEqual([{ type: "download_diagnostics", documentId: "doc1" }]);
+  });
+
+  it("still emits the effect with no document open (a session-only log)", () => {
+    const { effects, error } = applyAction(initialState(), { type: "download_diagnostics" }, makeCtx("user"));
+    expect(error).toBeUndefined();
+    expect(effects).toEqual([{ type: "download_diagnostics", documentId: null }]);
   });
 });

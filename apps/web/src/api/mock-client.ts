@@ -3,6 +3,7 @@ import type {
   LlmResult,
   Settings,
   SortKey,
+  TurnOutcome,
   Usage,
   Version,
 } from "@yammer/shared";
@@ -11,6 +12,7 @@ import type {
   ApiClient,
   DocumentPayload,
   PersistUndo,
+  ResearchLogIds,
   ResearchResult,
   TurnRequest,
   TurnStreamCallbacks,
@@ -29,8 +31,8 @@ export interface MockApiConfig {
   researchSummary?: string;
   /** Usage the research pipeline reports as billed, folded into the spend meter. */
   researchUsage?: Usage;
-  /** Bytes the diagnostics download resolves to; defaults to a small JSON blob. */
-  diagnosticsBlob?: Blob;
+  /** The server's part of the diagnostic log; defaults to a small stand-in. */
+  diagnostics?: Record<string, unknown>;
   /** Called on every persistVersion attempt (1-based `attempt`) before the
    * version is recorded; throw to simulate a transient failure or a 409 (throw
    * an error carrying `.status`). Lets tests exercise the persist queue's retry
@@ -47,11 +49,13 @@ export class MockApiClient implements ApiClient {
   private readonly payloads: Record<string, DocumentPayload>;
   private readonly researchSummary: string;
   private readonly researchUsage: Usage;
-  private readonly diagnosticsBlob?: Blob;
+  private readonly diagnostics?: Record<string, unknown>;
   /** Queries passed to research(), so tests can assert what was requested. */
   readonly researchRequests: string[][] = [];
-  /** Document ids passed to getDiagnostics(), so tests can assert the download. */
-  readonly diagnosticsRequests: string[] = [];
+  readonly researchLogIds: ResearchLogIds[] = [];
+  readonly turnOutcomes: { turnId: string; outcome: TurnOutcome }[] = [];
+  /** Arguments passed to getDiagnostics(), so tests can assert the download. */
+  readonly diagnosticsRequests: { sessionId: string; documentId: string | null }[] = [];
 
   /** Recorded calls, so tests can assert what the edge sent to the backend. */
   readonly persistedVersions: Version[] = [];
@@ -71,7 +75,7 @@ export class MockApiClient implements ApiClient {
     this.payloads = { ...(config.documentPayloads ?? {}) };
     this.researchSummary = config.researchSummary ?? "No findings.";
     this.researchUsage = config.researchUsage ?? zeroUsage;
-    this.diagnosticsBlob = config.diagnosticsBlob;
+    this.diagnostics = config.diagnostics;
     this.persistFailer = config.persistFailer;
   }
 
@@ -150,8 +154,9 @@ export class MockApiClient implements ApiClient {
     this.persistedSettings.push(settings);
   }
 
-  async research(queries: string[]): Promise<ResearchResult> {
+  async research(queries: string[], log: ResearchLogIds): Promise<ResearchResult> {
     this.researchRequests.push(queries);
+    this.researchLogIds.push(log);
     return { note: this.researchSummary, usage: this.researchUsage };
   }
 
@@ -161,13 +166,15 @@ export class MockApiClient implements ApiClient {
     });
   }
 
-  async getDiagnostics(documentId: string): Promise<Blob> {
-    this.diagnosticsRequests.push(documentId);
-    return (
-      this.diagnosticsBlob ??
-      new Blob([JSON.stringify({ document: documentId, turns: [], versions: [] })], {
-        type: "application/json",
-      })
-    );
+  async reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void> {
+    this.turnOutcomes.push({ turnId, outcome });
+  }
+
+  async getDiagnostics(
+    sessionId: string,
+    documentId: string | null,
+  ): Promise<Record<string, unknown>> {
+    this.diagnosticsRequests.push({ sessionId, documentId });
+    return this.diagnostics ?? { format: "yammer-diagnostics/2", sessions: [], versions: [] };
   }
 }

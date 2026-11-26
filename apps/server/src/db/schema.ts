@@ -11,12 +11,15 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type {
+  CompactContext,
   DiffHunk,
+  TurnOutcome,
   Settings,
   Usage,
   VersionKind,
@@ -85,23 +88,70 @@ export const versions = pgTable(
   ],
 );
 
-export const turns = pgTable("turns", {
+// Shapes and rationale: drizzle/0001_turn_log.sql.
+export const turns = pgTable(
+  "turns",
+  {
+    id: text("id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").notNull(),
+    prevTurnId: text("prev_turn_id"),
+    documentId: text("document_id"),
+    documentVersionId: text("document_version_id"),
+    createdAt: text("created_at").notNull(),
+    transcript: text("transcript").notNull(),
+    sttMeta: jsonb("stt_meta"),
+    context: jsonb("context").notNull().$type<CompactContext>(),
+    chatKeep: integer("chat_keep").notNull(),
+    chatAdded: jsonb("chat_added").notNull().$type<ChatLine[]>(),
+    systemPromptHash: text("system_prompt_hash").notNull(),
+    envelopeSchemaHash: text("envelope_schema_hash").notNull(),
+    userMessageHash: text("user_message_hash").notNull(),
+    llmModel: text("llm_model").notNull(),
+    llmRawResponse: jsonb("llm_raw_response"),
+    chatMessage: text("chat_message"),
+    actions: jsonb("actions").$type<unknown[]>(),
+    usage: jsonb("usage").$type<Usage>(),
+    error: text("error"),
+    outcome: jsonb("outcome").$type<TurnOutcome>(),
+  },
+  (t) => [primaryKey({ name: "turn_log_pkey", columns: [t.id] })],
+);
+
+export const promptTexts = pgTable("prompt_texts", {
+  hash: text("hash").primaryKey(),
+  text: text("text").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const researchRuns = pgTable("research_runs", {
   id: text("id").primaryKey(),
   userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
-  documentId: text("document_id")
-    .notNull()
-    .references(() => documents.id, { onDelete: "cascade" }),
+  sessionId: text("session_id").notNull(),
+  turnId: text("turn_id"),
   createdAt: text("created_at").notNull(),
-  transcript: text("transcript").notNull(),
-  sttMeta: jsonb("stt_meta"),
-  llmModel: text("llm_model").notNull(),
-  llmRawResponse: jsonb("llm_raw_response"),
-  actions: jsonb("actions").notNull().$type<unknown[]>(),
-  chatMessage: text("chat_message"),
-  usage: jsonb("usage").notNull().$type<Usage>(),
+  queries: jsonb("queries").notNull().$type<string[]>(),
+  trace: jsonb("trace").notNull().$type<ResearchTrace>(),
+  promptHash: text("prompt_hash"),
+  llmModel: text("llm_model"),
+  note: text("note"),
+  usage: jsonb("usage").$type<Usage>(),
+  error: text("error"),
 });
 
+/** One chat line as the model saw it. */
+export type ChatLine = { role: string; text: string };
+
+/** What a research run searched and read (URLs and sizes only, never page text). */
+export interface ResearchTrace {
+  results: { title: string; url: string }[];
+  pages: ({ url: string; chars: number } | { url: string; error: string })[];
+  searchErrors: { query: string; error: string }[];
+}
+
 /** The full schema object, passed to drizzle() so the relational config is set. */
-export const schema = { users, documents, versions, turns };
+export const schema = { users, documents, versions, turns, promptTexts, researchRuns };

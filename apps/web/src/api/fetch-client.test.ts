@@ -56,7 +56,7 @@ const emptyContext: SituationalContext = {
 };
 
 describe("FetchApiClient.turn", () => {
-  it("POSTs transcript + context + documentId + sttSeconds and maps the LlmResult", async () => {
+  it("POSTs the whole turn request (log ids included) and maps the LlmResult", async () => {
     const { calls } = stubFetch({
       "POST /api/turn": {
         chatMessage: "ok",
@@ -66,13 +66,19 @@ describe("FetchApiClient.turn", () => {
       },
     });
     const client = new FetchApiClient(BASE);
-
-    const result = await client.turn({
+    const req = {
       transcript: "hello",
       context: emptyContext,
+      turnId: "t2",
+      sessionId: "s1",
+      prevTurnId: "t1",
+      chatKeep: 3,
       documentId: "doc-1",
+      documentVersionId: "v-4",
       sttSeconds: 2,
-    });
+    };
+
+    const result = await client.turn(req);
 
     expect(result.chatMessage).toBe("ok");
     expect(result.actions).toEqual([{ type: "insert_text" }]);
@@ -82,12 +88,7 @@ describe("FetchApiClient.turn", () => {
     expect(call.url).toBe("https://api.test/api/turn");
     expect(call.method).toBe("POST");
     expect(call.credentials).toBe("include");
-    expect(call.body).toEqual({
-      transcript: "hello",
-      context: emptyContext,
-      documentId: "doc-1",
-      sttSeconds: 2,
-    });
+    expect(call.body).toEqual(req);
   });
 });
 
@@ -255,7 +256,7 @@ describe("FetchApiClient.persistSettings", () => {
 });
 
 describe("FetchApiClient.research", () => {
-  it("POSTs queries and returns the digested note plus its billed usage", async () => {
+  it("POSTs queries with the log ids and returns the digested note plus its billed usage", async () => {
     const usage = { sttSeconds: 0, inputTokens: 800, cachedInputTokens: 0, outputTokens: 120 };
     const { calls } = stubFetch({
       "POST /api/research": {
@@ -266,31 +267,51 @@ describe("FetchApiClient.research", () => {
     });
     const client = new FetchApiClient(BASE);
 
-    const result = await client.research(["als assistive tech"]);
+    const result = await client.research(["als assistive tech"], { sessionId: "s1", turnId: "t1" });
     expect(result.note).toBe("Digest of findings.");
     // Usage is threaded through so the store can fold it into the spend meter.
     expect(result.usage).toEqual(usage);
-    expect(calls[0]!.body).toEqual({ queries: ["als assistive tech"] });
+    expect(calls[0]!.body).toEqual({ queries: ["als assistive tech"], sessionId: "s1", turnId: "t1" });
+  });
+});
+
+describe("FetchApiClient.reportTurnOutcome", () => {
+  it("POSTs the outcome to the turn's outcome endpoint", async () => {
+    const { calls } = stubFetch({ "POST /api/turns/t1/outcome": { ok: true } });
+    const client = new FetchApiClient(BASE);
+    const outcome = {
+      actions: [{ status: "rejected" as const, error: "anchor not found" }],
+      documentIdAfter: "d1",
+      documentVersionIdAfter: "v-2",
+    };
+
+    await client.reportTurnOutcome("t1", outcome);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.body).toEqual(outcome);
   });
 });
 
 describe("FetchApiClient.getDiagnostics", () => {
-  it("GETs the diagnostic log as a Blob with credentials", async () => {
-    const { calls } = stubFetch({
-      "GET /api/documents/d1/diagnostics": { document: "d1", turns: [], versions: [] },
-    });
+  it("GETs the session's diagnostic log for a document, with credentials", async () => {
+    const log = { format: "yammer-diagnostics/2", sessions: [] };
+    const { calls } = stubFetch({ "GET /api/diagnostics?sessionId=s1&documentId=d1": log });
     const client = new FetchApiClient(BASE);
 
-    const blob = await client.getDiagnostics("d1");
-    expect(blob).toBeInstanceOf(Blob);
-    expect(calls[0]!.url).toBe("https://api.test/api/documents/d1/diagnostics");
+    expect(await client.getDiagnostics("s1", "d1")).toEqual(log);
     expect(calls[0]!.credentials).toBe("include");
+  });
+
+  it("omits documentId when no document is open", async () => {
+    const log = { format: "yammer-diagnostics/2", sessions: [] };
+    stubFetch({ "GET /api/diagnostics?sessionId=s1": log });
+    const client = new FetchApiClient(BASE);
+    expect(await client.getDiagnostics("s1", null)).toEqual(log);
   });
 
   it("throws on a non-2xx response instead of downloading nothing", async () => {
     stubFetch({}); // 404s
     const client = new FetchApiClient(BASE);
-    await expect(client.getDiagnostics("d1")).rejects.toThrow(/diagnostics download failed: 404/);
+    await expect(client.getDiagnostics("s1", "d1")).rejects.toThrow(/diagnostics.* failed: 404/);
   });
 });
 

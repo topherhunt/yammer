@@ -1,10 +1,16 @@
-import type { AppState, ChatEntry, SituationalContext } from "@yammer/shared";
+import type {
+  AppState,
+  ChatEntry,
+  CompactContext,
+  SituationalContext,
+  Version,
+} from "@yammer/shared";
 
 // Turns AppState into the situational-context payload sent to the LLM each turn.
 // Pure and data-only so it is trivially unit-testable; the server renders it
 // into the user message.
 
-function numberLines(text: string): string {
+export function numberLines(text: string): string {
   const lines = text.length ? text.split("\n") : [""];
   const width = String(lines.length).length;
   return lines
@@ -42,17 +48,17 @@ function chatText(entry: ChatEntry): { role: string; text: string } {
 // ("the version before I edited this paragraph") and to reference it by seq.
 const MAX_HISTORY_LINES = 100;
 
-function summarizeHistory(state: AppState): string {
-  if (state.history.length === 0) return "No edits yet.";
-  const shown = state.history.slice(-MAX_HISTORY_LINES);
-  const omitted = state.history.length - shown.length;
+export function summarizeHistory(history: Version[]): string {
+  if (history.length === 0) return "No edits yet.";
+  const shown = history.slice(-MAX_HISTORY_LINES);
+  const omitted = history.length - shown.length;
   const lines = shown.map(
     (v) => `v${v.seq} (${v.author}, ${v.kind}): ${v.summary}`,
   );
   const prefix =
     omitted > 0
-      ? `${state.history.length} versions total; the ${omitted} oldest are omitted. Restore any listed version by its seq:\n`
-      : `${state.history.length} version(s). Restore any by its seq:\n`;
+      ? `${history.length} versions total; the ${omitted} oldest are omitted. Restore any listed version by its seq:\n`
+      : `${history.length} version(s). Restore any by its seq:\n`;
   return prefix + lines.join("\n");
 }
 
@@ -120,7 +126,7 @@ export function assembleContext(state: AppState): SituationalContext {
     // Everything since the checkpoint, verbatim. The checkpoint (chatSummarizedCount)
     // advances as the edge folds older chat into chatSummary, bounding this window.
     recentChat: state.chat.slice(state.chatSummarizedCount).map(chatText),
-    historySummary: summarizeHistory(state),
+    historySummary: summarizeHistory(state.history),
     openedVersion: state.readVersion
       ? {
           seq: state.readVersion.seq,
@@ -128,4 +134,57 @@ export function assembleContext(state: AppState): SituationalContext {
         }
       : null,
   };
+}
+
+/** Drop the parts of a context that are derivable from stored versions + the
+ * turn log's chat chain, so a logged turn does not copy the document every time. */
+export function compactContext(context: SituationalContext): CompactContext {
+  const { document, recentChat: _chat, historySummary: _history, openedVersion, ...rest } = context;
+  return {
+    ...rest,
+    document: document
+      ? { name: document.name, lineCount: document.lineCount, cursor: document.cursor }
+      : null,
+    openedVersionSeq: openedVersion ? openedVersion.seq : null,
+  };
+}
+
+/** Inverse of compactContext. `history` is the document's versions up to and
+ * including the one the turn was based on (empty when no document was open). */
+export function rebuildContext(
+  compact: CompactContext,
+  history: Version[],
+  recentChat: { role: string; text: string }[],
+): SituationalContext {
+  const { document, openedVersionSeq, ...rest } = compact;
+  const head = history.at(-1);
+  if (document && !head) {
+    throw new Error("rebuildContext: the turn had a document open but no versions were given");
+  }
+  let openedVersion: SituationalContext["openedVersion"] = null;
+  if (openedVersionSeq !== null) {
+    const opened = history.find((v) => v.seq === openedVersionSeq);
+    if (!opened) {
+      throw new Error(`rebuildContext: opened version v${openedVersionSeq} is not in the history`);
+    }
+    openedVersion = { seq: opened.seq, numberedText: numberLines(opened.fullText) };
+  }
+  return {
+    ...rest,
+    document: document ? { ...document, numberedText: numberLines(head!.fullText) } : null,
+    recentChat,
+    historySummary: summarizeHistory(history),
+    openedVersion,
+  };
+}
+
+/** How many leading chat lines two snapshots share, so a turn logs only the lines
+ * added since the previous turn. */
+export function commonChatPrefix(
+  a: { role: string; text: string }[],
+  b: { role: string; text: string }[],
+): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i]!.role === b[i]!.role && a[i]!.text === b[i]!.text) i++;
+  return i;
 }

@@ -33,6 +33,17 @@ export interface SituationalContext {
   openedVersion: { seq: number; numberedText: string } | null;
 }
 
+/** A SituationalContext minus everything rebuildable from stored data (the
+ * document and opened-version text, the edit-history list, the chat): what the
+ * turn log keeps per turn. */
+export type CompactContext = Omit<
+  SituationalContext,
+  "document" | "recentChat" | "historySummary" | "openedVersion"
+> & {
+  document: Omit<NonNullable<SituationalContext["document"]>, "numberedText"> | null;
+  openedVersionSeq: number | null;
+};
+
 /**
  * Zod schema mirroring SituationalContext, kept in lockstep with the interface
  * above. The server validates the client-supplied `context` on POST /api/turn with

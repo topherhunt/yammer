@@ -5,6 +5,7 @@ import type {
   Settings,
   SituationalContext,
   SortKey,
+  TurnOutcome,
   Usage,
   Version,
 } from "@yammer/shared";
@@ -14,11 +15,22 @@ import type {
 // a MockApiClient (below/in mock-client.ts); a fetch-backed implementation is
 // wired at integrate time against apps/server's routes.
 
+/** A turn as POST /api/turn takes it. The ids and chatKeep feed the server's turn
+ * log (apps/server/src/api/turn-log.ts). */
 export interface TurnRequest {
   transcript: string;
   context: SituationalContext;
-  /** The active document, so the server can log a diagnostic Turn against it. */
-  documentId?: string;
+  /** Fresh per request (each retry is its own turn). */
+  turnId: string;
+  /** One per page load. */
+  sessionId: string;
+  /** The previous turn this session sent, whose chat `chatKeep` refers to. */
+  prevTurnId: string | null;
+  /** How many leading context.recentChat lines the previous turn also sent. */
+  chatKeep: number;
+  documentId: string | null;
+  /** The version the context's document text is (the active document's head). */
+  documentVersionId: string | null;
   /** STT audio-seconds for this utterance, folded into the turn's usage. */
   sttSeconds?: number;
   /** Opaque STT provider metadata, persisted to the diagnostic log. */
@@ -37,6 +49,12 @@ export interface DocumentPayload {
 export interface ResearchResult {
   note: string;
   usage: Usage;
+}
+
+/** Which session and turn a research request belongs to, for the research log. */
+export interface ResearchLogIds {
+  sessionId: string;
+  turnId: string | null;
 }
 
 /** The client's undo timeline, persisted alongside each version (N3). */
@@ -98,11 +116,13 @@ export interface ApiClient {
 
   /** Runs the server research pipeline; returns only the digested findings note
    * plus the call's billed usage (folded into the spend meter). */
-  research(queries: string[]): Promise<ResearchResult>;
+  research(queries: string[], log: ResearchLogIds): Promise<ResearchResult>;
+  /** POST /api/turns/:id/outcome -- what the store did with a turn's actions. */
+  reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void>;
   /** Server-rendered .docx bytes (marked -> HTML -> html-to-docx). */
   exportDocx(documentId: string): Promise<Blob>;
-  /** GET /api/documents/:id/diagnostics -- the serialized diagnostic log
-   * (transcripts -> raw LLM responses -> actions + full version history) as a
-   * downloadable JSON blob. Mirrors exportDocx (bytes, not parsed JSON). */
-  getDiagnostics(documentId: string): Promise<Blob>;
+  /** GET /api/diagnostics -- the server's diagnostic log (apps/server/src/api/
+   * diagnostics.ts) for the document's sessions, or just this session with no
+   * document open. Parsed, so the store can add its own client section. */
+  getDiagnostics(sessionId: string, documentId: string | null): Promise<Record<string, unknown>>;
 }

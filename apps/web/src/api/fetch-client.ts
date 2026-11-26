@@ -4,6 +4,7 @@ import type {
   LlmResult,
   Settings,
   SortKey,
+  TurnOutcome,
   Usage,
   Version,
 } from "@yammer/shared";
@@ -12,6 +13,7 @@ import type {
   ApiClient,
   DocumentPayload,
   PersistUndo,
+  ResearchLogIds,
   ResearchResult,
   TurnRequest,
   TurnStreamCallbacks,
@@ -67,30 +69,18 @@ export class FetchApiClient implements ApiClient {
   }
 
   async turn(req: TurnRequest): Promise<LlmResult> {
-    const body: Record<string, unknown> = {
-      transcript: req.transcript,
-      context: req.context,
-    };
-    if (req.documentId !== undefined) body.documentId = req.documentId;
-    if (req.sttSeconds !== undefined) body.sttSeconds = req.sttSeconds;
-    if (req.sttMeta !== undefined) body.sttMeta = req.sttMeta;
-    return this.requestJson<LlmResult>("/api/turn", this.jsonInit("POST", body));
+    return this.requestJson<LlmResult>("/api/turn", this.jsonInit("POST", req));
   }
 
   async turnStreaming(
     req: TurnRequest,
     cb: TurnStreamCallbacks,
   ): Promise<LlmResult> {
-    const body: Record<string, unknown> = { transcript: req.transcript, context: req.context };
-    if (req.documentId !== undefined) body.documentId = req.documentId;
-    if (req.sttSeconds !== undefined) body.sttSeconds = req.sttSeconds;
-    if (req.sttMeta !== undefined) body.sttMeta = req.sttMeta;
-
     const res = await fetch(this.url("/api/turn"), {
       method: "POST",
       credentials: "include",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(req),
     });
     if (!res.ok) {
       throw new ApiError(`POST /api/turn failed: ${res.status} ${res.statusText}`, res.status);
@@ -219,12 +209,19 @@ export class FetchApiClient implements ApiClient {
     await this.requestJson("/api/settings", this.jsonInit("PUT", { settings }));
   }
 
-  async research(queries: string[]): Promise<ResearchResult> {
+  async research(queries: string[], log: ResearchLogIds): Promise<ResearchResult> {
     const { note, usage } = await this.requestJson<ResearchResponse>(
       "/api/research",
-      this.jsonInit("POST", { queries }),
+      this.jsonInit("POST", { queries, ...log }),
     );
     return { note, usage };
+  }
+
+  async reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void> {
+    await this.requestJson(
+      `/api/turns/${encodeURIComponent(turnId)}/outcome`,
+      this.jsonInit("POST", outcome),
+    );
   }
 
   async exportDocx(documentId: string): Promise<Blob> {
@@ -238,16 +235,12 @@ export class FetchApiClient implements ApiClient {
     return res.blob();
   }
 
-  async getDiagnostics(documentId: string): Promise<Blob> {
-    const res = await fetch(
-      this.url(`/api/documents/${documentId}/diagnostics`),
-      { credentials: "include" },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `diagnostics download failed: ${res.status} ${res.statusText}`,
-      );
-    }
-    return res.blob();
+  async getDiagnostics(
+    sessionId: string,
+    documentId: string | null,
+  ): Promise<Record<string, unknown>> {
+    const query = new URLSearchParams({ sessionId });
+    if (documentId) query.set("documentId", documentId);
+    return this.requestJson<Record<string, unknown>>(`/api/diagnostics?${query}`);
   }
 }

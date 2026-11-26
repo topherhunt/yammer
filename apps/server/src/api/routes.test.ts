@@ -11,6 +11,7 @@ import { assembleContext } from "@yammer/core";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../app";
 import { documents, versions } from "../db/schema";
+import { ENVELOPE_SCHEMA_TEXT } from "./turn-log";
 import {
   authHeaders,
   createTestDb,
@@ -63,6 +64,57 @@ function editVersion(overrides: Partial<Version> & { documentId: string; seq: nu
     createdAt: "2026-02-02T00:00:00.000Z",
     ...overrides,
   };
+}
+
+const SESSION = "session-1";
+
+function researchBody(queries: string[]): string {
+  return JSON.stringify({ queries, sessionId: SESSION, turnId: null });
+}
+
+/** A POST /api/turn body: turn t1, the first of SESSION, unless overridden. */
+function turnBody(
+  doc: Parameters<typeof contextForDoc>[0] | null,
+  overrides: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    transcript: "hello",
+    context: doc ? contextForDoc(doc) : assembleContext(initialState()),
+    turnId: "t1",
+    sessionId: SESSION,
+    prevTurnId: null,
+    chatKeep: 0,
+    documentId: doc ? doc.id : null,
+    documentVersionId: doc ? doc.currentVersionId : null,
+    ...overrides,
+  });
+}
+
+function sseEvents(body: string) {
+  return body
+    .split("\n\n")
+    .filter((f) => f.startsWith("data: "))
+    .map((f) => JSON.parse(f.slice("data: ".length)) as { type: string; text?: string; chatMessage?: string; actions?: unknown[]; message?: string });
+}
+
+interface DiagnosticsOut {
+  format: string;
+  document: { id: string } | null;
+  systemPrompts: Record<string, string>;
+  versions: { seq: number }[];
+  sessions: {
+    sessionId: string;
+    timeline: {
+      kind: string;
+      rebuild?: unknown;
+      documentVersionSeq?: number | null;
+      chatAdded?: unknown;
+      systemPromptHash?: string;
+      response: { chatMessage: string | null };
+      note?: string;
+      trace?: unknown;
+    }[];
+  }[];
 }
 
 describe("auth guard", () => {
@@ -224,12 +276,7 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({
-        transcript: "add hello world",
-        context: contextForDoc(doc),
-        documentId: doc.id,
-        sttSeconds: 3,
-      }),
+      body: turnBody(doc, { transcript: "add hello world", sttSeconds: 3 }),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as {
@@ -251,13 +298,40 @@ describe("POST /api/turn (thin relay)", () => {
     const versions = await repos.versions.listForDocument(user.id, doc.id);
     expect(versions.map((v) => v.seq)).toEqual([0]);
     expect((await repos.documents.get(user.id, doc.id))?.text).toBe("");
+  });
 
-    // A diagnostic Turn IS logged for the owned document (chat sidebar + spend meter).
-    const turns = await repos.turns.listForDocument(user.id, doc.id);
-    expect(turns).toHaveLength(1);
-    expect(turns[0]!.transcript).toBe("add hello world");
-    expect(turns[0]!.usage.inputTokens).toBe(200);
-    expect(turns[0]!.chatMessage).toBe("Added your sentence.");
+  it("logs the turn with a compact context, the base version, and the prompt texts by hash", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    const llm = new FakeLlm([
+      llmResult([{ type: "insert_text", position: "end", text: "Hi" }], {
+        chatMessage: "Added.",
+        usage: { inputTokens: 200, cachedInputTokens: 0, outputTokens: 12 },
+      }),
+    ]);
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
+
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(doc, { transcript: "add hi" }),
+    });
+
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.transcript).toBe("add hi");
+    expect(turn.sessionId).toBe(SESSION);
+    expect(turn.documentVersionId).toBe(doc.currentVersionId);
+    expect(turn.chatMessage).toBe("Added.");
+    expect(turn.usage!.inputTokens).toBe(200);
+    expect(turn.error).toBeNull();
+    // The document text is not copied into the log; the cursor window is kept.
+    expect(turn.context.document).toEqual({ name: "Doc", lineCount: 0, cursor: { line: 1, before: "", after: "" } });
+    expect(turn.context).not.toHaveProperty("historySummary");
+    // The system prompt the model saw is stored once, by hash.
+    const texts = await repos.promptTexts.getMany([turn.systemPromptHash, turn.envelopeSchemaHash]);
+    expect(texts[turn.systemPromptHash]).toBe(llm.requests[0]!.system);
+    expect(texts[turn.envelopeSchemaHash]).toBe(ENVELOPE_SCHEMA_TEXT);
   });
 
   it("streams the turn as SSE when the client asks (chat text live, then a done event)", async () => {
@@ -276,18 +350,12 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: { ...jsonHeaders(user.id), accept: "text/event-stream" },
-      body: JSON.stringify({ transcript: "add hi", context: contextForDoc(doc), documentId: doc.id }),
+      body: turnBody(doc, { transcript: "add hi" }),
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
 
-    // Parse the SSE frames.
-    const body = await res.text();
-    const events = body
-      .split("\n\n")
-      .filter((f) => f.startsWith("data: "))
-      .map((f) => JSON.parse(f.slice("data: ".length)) as { type: string; text?: string; chatMessage?: string; actions?: unknown[] });
-
+    const events = sseEvents(await res.text());
     // At least one live chat delta, ending at the full message...
     const chats = events.filter((e) => e.type === "chat");
     expect(chats.length).toBeGreaterThan(0);
@@ -297,13 +365,13 @@ describe("POST /api/turn (thin relay)", () => {
     expect(done?.chatMessage).toBe("On it -- adding that now.");
     expect((done?.actions?.[0] as { type: string }).type).toBe("insert_text");
 
-    // The diagnostic Turn is still recorded, exactly like the non-streamed path.
-    expect(await repos.turns.listForDocument(user.id, doc.id)).toHaveLength(1);
+    // The turn is logged exactly like the non-streamed path.
+    expect((await repos.turns.get(user.id, "t1"))!.chatMessage).toBe("On it -- adding that now.");
   });
 
-  it("still relays raw actions when the model output is invalid, logging [] actions", async () => {
+  it("still relays raw actions when the model output is invalid, logging them unvalidated", async () => {
     // The client is authoritative and re-validates, so the relay does not 4xx on a
-    // bad envelope -- it hands the raw actions back and logs an empty action set.
+    // bad envelope -- it hands the raw actions back and logs exactly what came back.
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "Doc" });
@@ -313,20 +381,18 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ transcript: "do something", context: contextForDoc(doc), documentId: doc.id }),
+      body: turnBody(doc),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { actions: { type: string }[] };
     expect(out.actions[0]!.type).toBe("not_a_real_action");
 
-    // The logged Turn records [] actions (parse failed) but keeps the raw response.
-    const turns = await repos.turns.listForDocument(user.id, doc.id);
-    expect(turns).toHaveLength(1);
-    expect(turns[0]!.actions).toEqual([]);
-    expect(turns[0]!.llmRawResponse).toEqual({ junk: true });
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.actions).toEqual([{ type: "not_a_real_action" }]);
+    expect(turn.llmRawResponse).toEqual({ junk: true });
   });
 
-  it("returns 502 when the LLM provider throws", async () => {
+  it("returns 502 when the LLM provider throws, and logs the failed turn", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "Doc" });
@@ -336,12 +402,30 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ transcript: "hi", context: contextForDoc(doc), documentId: doc.id }),
+      body: turnBody(doc),
     });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toMatch(/LLM request failed/);
-    // Nothing was logged for a turn that never produced a response.
-    expect(await repos.turns.listForDocument(user.id, doc.id)).toHaveLength(0);
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.error).toMatch(/no more canned results/);
+    expect(turn.actions).toBeNull();
+    expect(turn.usage).toBeNull();
+  });
+
+  it("sends an error event when a streamed LLM call throws, and logs the failed turn", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    const app = buildApp({ repos, llm: new FakeLlm([]), search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: { ...jsonHeaders(user.id), accept: "text/event-stream" },
+      body: turnBody(doc),
+    });
+    const events = sseEvents(await res.text());
+    expect(events.at(-1)).toEqual({ type: "error", message: "FakeLlm has no more canned results." });
+    expect((await repos.turns.get(user.id, "t1"))!.error).toBe("FakeLlm has no more canned results.");
   });
 
   it("rejects a malformed context ({}) with 400 -- before any LLM call, not a 500", async () => {
@@ -355,12 +439,12 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ transcript: "hello", context: {}, documentId: doc.id }),
+      body: turnBody(doc, { context: {} }),
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toMatch(/SituationalContext/);
-    // No diagnostic Turn logged for a request that never ran.
-    expect(await repos.turns.listForDocument(user.id, doc.id)).toHaveLength(0);
+    // No turn logged for a request that never ran.
+    expect(await repos.turns.listForSessions(user.id, [SESSION])).toHaveLength(0);
   });
 
   it("rejects a missing transcript with 400", async () => {
@@ -372,12 +456,74 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ context: contextForDoc(doc), documentId: doc.id }),
+      body: turnBody(doc, { transcript: undefined }),
     });
     expect(res.status).toBe(400);
   });
 
-  it("does not log a diagnostic Turn for a document the caller does not own", async () => {
+  it("rejects a chatKeep longer than the chat with 400", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([]), search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { chatKeep: 1 }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("logs only the chat lines added since the previous turn of the session", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
+    const base = assembleContext(initialState());
+    const first = [{ role: "user", text: "hi" }];
+    const second = [...first, { role: "assistant", text: "hello" }, { role: "user", text: "how are you" }];
+
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { context: { ...base, recentChat: first } }),
+    });
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { turnId: "t2", prevTurnId: "t1", chatKeep: 1, context: { ...base, recentChat: second } }),
+    });
+
+    const t2 = (await repos.turns.get(user.id, "t2"))!;
+    expect(t2.prevTurnId).toBe("t1");
+    expect(t2.chatKeep).toBe(1);
+    expect(t2.chatAdded).toEqual(second.slice(1));
+  });
+
+  it("logs the whole chat when the previous turn is not in this session", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
+    const chat = [{ role: "user", text: "hi" }, { role: "user", text: "again" }];
+    const context = { ...assembleContext(initialState()), recentChat: chat };
+
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { sessionId: "other-session", context }),
+    });
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { turnId: "t2", prevTurnId: "t1", chatKeep: 1, context }),
+    });
+
+    const t2 = (await repos.turns.get(user.id, "t2"))!;
+    expect(t2.prevTurnId).toBeNull();
+    expect(t2.chatKeep).toBe(0);
+    expect(t2.chatAdded).toEqual(chat);
+  });
+
+  it("logs a turn under the caller, never under the document's owner", async () => {
     const { repos } = createTestDb();
     const alice = await seedUser(repos);
     const bob = await seedUser(repos);
@@ -388,11 +534,60 @@ describe("POST /api/turn (thin relay)", () => {
     const res = await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(bob.id),
-      body: JSON.stringify({ transcript: "edit it", context: contextForDoc(aliceDoc), documentId: aliceDoc.id }),
+      body: turnBody(aliceDoc, { transcript: "edit it" }),
     });
     expect(res.status).toBe(200);
-    // Per-user isolation: bob's relayed turn writes nothing to alice's diagnostics.
-    expect(await repos.turns.listForDocument(alice.id, aliceDoc.id)).toHaveLength(0);
+    expect(await repos.turns.sessionIdsForDocument(alice.id, aliceDoc.id)).toEqual([]);
+    expect(await repos.turns.get(alice.id, "t1")).toBeNull();
+    expect((await repos.turns.get(bob.id, "t1"))!.transcript).toBe("edit it");
+  });
+});
+
+describe("POST /api/turns/:id/outcome", () => {
+  async function loggedTurn() {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([])]), search: new FakeSearch() });
+    await app.request("/api/turn", { method: "POST", headers: jsonHeaders(user.id), body: turnBody(null) });
+    return { repos, user, app };
+  }
+
+  it("records what the client did with each action", async () => {
+    const { repos, user, app } = await loggedTurn();
+    const outcome = {
+      actions: [{ status: "applied" }, { status: "rejected", error: "anchor not found" }],
+      documentIdAfter: null,
+      documentVersionIdAfter: null,
+    };
+    const res = await app.request("/api/turns/t1/outcome", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: JSON.stringify(outcome),
+    });
+    expect(res.status).toBe(200);
+    expect((await repos.turns.get(user.id, "t1"))!.outcome).toEqual(outcome);
+  });
+
+  it("returns 404 for another user's turn and leaves it untouched", async () => {
+    const { repos, user, app } = await loggedTurn();
+    const other = await seedUser(repos);
+    const res = await app.request("/api/turns/t1/outcome", {
+      method: "POST",
+      headers: jsonHeaders(other.id),
+      body: JSON.stringify({ actions: [], documentIdAfter: null, documentVersionIdAfter: null }),
+    });
+    expect(res.status).toBe(404);
+    expect((await repos.turns.get(user.id, "t1"))!.outcome).toBeNull();
+  });
+
+  it("rejects a malformed outcome with 400", async () => {
+    const { user, app } = await loggedTurn();
+    const res = await app.request("/api/turns/t1/outcome", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: JSON.stringify({ actions: [{ status: "great" }] }),
+    });
+    expect(res.status).toBe(400);
   });
 });
 
@@ -736,7 +931,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["ALS assistive tech"] }),
+      body: researchBody(["ALS assistive tech"]),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as {
@@ -766,7 +961,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["a", "b", "c", "d", "e", "f"] }),
+      body: researchBody(["a", "b", "c", "d", "e", "f"]),
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toMatch(/1-5/);
@@ -781,7 +976,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["x".repeat(201)] }),
+      body: researchBody(["x".repeat(201)]),
     });
     expect(res.status).toBe(400);
   });
@@ -798,7 +993,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: Array.from({ length: 5 }, () => "q".repeat(200)) }),
+      body: researchBody(Array.from({ length: 5 }, () => "q".repeat(200))),
     });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { note: string }).note).toBe("Digested note.");
@@ -819,7 +1014,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["als tech", "als devices"] }),
+      body: researchBody(["als tech", "als devices"]),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { sources: { url: string }[] };
@@ -846,7 +1041,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["broad query"] }),
+      body: researchBody(["broad query"]),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as { sources: { url: string }[] };
@@ -877,7 +1072,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["q"] }),
+      body: researchBody(["q"]),
     });
     expect(res.status).toBe(200);
     const out = (await res.json()) as {
@@ -904,7 +1099,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["nothing matches this"] }),
+      body: researchBody(["nothing matches this"]),
     });
     expect(res.status).toBe(404);
     expect(((await res.json()) as { error: string }).error).toMatch(/no search results/);
@@ -926,7 +1121,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["q"] }),
+      body: researchBody(["q"]),
     });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toMatch(/empty note/);
@@ -949,13 +1144,19 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["als"] }),
+      body: researchBody(["als"]),
     });
     expect(res.status).toBe(502);
     const out = (await res.json()) as { error: string };
     expect(out.error).toMatch(/web search failed/);
     expect(out.error).toMatch(/tavily upstream 503/);
     expect(llm.requests).toHaveLength(0);
+
+    // The failed run is logged with the error, so the diagnostic log shows it.
+    const [run] = await repos.researchRuns.listForSessions(user.id, [SESSION]);
+    expect(run!.error).toBe("web search failed: tavily upstream 503");
+    expect(run!.trace.searchErrors).toEqual([{ query: "als", error: "tavily upstream 503" }]);
+    expect(run!.note).toBeNull();
   });
 
   it("502s only when EVERY page fails to fetch (all-fail is fatal)", async () => {
@@ -974,7 +1175,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["q"] }),
+      body: researchBody(["q"]),
     });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toMatch(/no page content/);
@@ -1010,7 +1211,7 @@ describe("POST /api/research", () => {
     const res = await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["penguin foraging"] }),
+      body: researchBody(["penguin foraging"]),
     });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { note: string }).note).toContain("forage");
@@ -1068,33 +1269,134 @@ describe("export + diagnostics", () => {
     expect(await res.text()).toBe("# Title\n\nbody text");
   });
 
-  it("serializes turns + version history into the diagnostics payload", async () => {
+  it("rebuilds and verifies what the model saw on each turn of the document's sessions", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "Doc" });
-    await repos.turns.append(user.id, {
-      id: "td1",
-      userId: user.id,
-      documentId: doc.id,
-      createdAt: "2026-02-02T00:00:00.000Z",
-      transcript: "hello",
-      sttMeta: null,
-      llmModel: "gpt-5.6-luna",
-      llmRawResponse: { r: 1 },
-      actions: [],
-      usage: { sttSeconds: 1, inputTokens: 5, cachedInputTokens: 0, outputTokens: 2 },
+    await repos.versions.append(
+      user.id,
+      editVersion({ documentId: doc.id, seq: 1, parentVersionId: doc.currentVersionId, fullText: "Hello world" }),
+    );
+    const history = await repos.versions.listForDocument(user.id, doc.id);
+    const head = { ...doc, text: "Hello world", currentVersionId: "v-1", currentSeq: 1 };
+    const chat1 = [{ role: "user", text: "write hello world" }];
+    const chat2 = [...chat1, { role: "assistant", text: "Done." }, { role: "user", text: "and more" }];
+    const ctx = (chat: { role: string; text: string }[]) => ({
+      ...assembleContext(initialState({ activeDocument: head, history, cursor: 5 })),
+      recentChat: chat,
     });
-    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    const llm = new FakeLlm([
+      llmResult([{ type: "insert_text", position: "cursor", text: "!" }], { chatMessage: "Done." }),
+      llmResult([], { chatMessage: "a note" }), // the research digest
+      llmResult([]),
+    ]);
+    const search = new FakeSearch([{ title: "T", url: "https://ex.com/a", snippet: "s", content: "PAGE-TEXT" }]);
+    const app = buildApp({ repos, llm, search });
 
-    const res = await app.request(`/api/documents/${doc.id}/diagnostics`, {
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(head, { context: ctx(chat1), documentVersionId: "v-1" }),
+    });
+    await app.request("/api/research", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: JSON.stringify({ queries: ["q"], sessionId: SESSION, turnId: "t1" }),
+    });
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(head, { turnId: "t2", prevTurnId: "t1", chatKeep: 1, context: ctx(chat2), documentVersionId: "v-1" }),
+    });
+
+    const res = await app.request(`/api/diagnostics?documentId=${doc.id}&sessionId=${SESSION}`, {
       headers: authHeaders(user.id),
     });
     expect(res.status).toBe(200);
-    const out = (await res.json()) as {
-      turns: { transcript: string }[];
-      versions: { seq: number }[];
-    };
-    expect(out.turns[0]!.transcript).toBe("hello");
-    expect(out.versions.map((v) => v.seq)).toEqual([0]);
+    expect(res.headers.get("content-disposition")).toContain("Doc-diagnostics.json");
+    const out = (await res.json()) as DiagnosticsOut;
+    expect(out.format).toBe("yammer-diagnostics/2");
+    expect(out.versions.map((v) => v.seq)).toEqual([0, 1]);
+    expect(out.sessions.map((s) => s.sessionId)).toEqual([SESSION]);
+    const timeline = out.sessions[0]!.timeline;
+    expect(timeline.map((e) => e.kind)).toEqual(["turn", "research", "turn"]);
+    const [t1, research, t2] = timeline;
+    expect(t1!.rebuild).toEqual({ verified: true });
+    expect(t1!.documentVersionSeq).toBe(1);
+    expect(t2!.rebuild).toEqual({ verified: true });
+    expect(t2!.chatAdded).toEqual(chat2.slice(1));
+    expect(research!.note).toBe("a note");
+    expect(research!.trace).toEqual({
+      results: [{ title: "T", url: "https://ex.com/a" }],
+      pages: [{ url: "https://ex.com/a", chars: "PAGE-TEXT".length }],
+      searchErrors: [],
+    });
+    // The prompts are included once, and page text never.
+    expect(out.systemPrompts[t1!.systemPromptHash!]).toMatch(/You are Yammer/);
+    expect(JSON.stringify(out)).not.toContain("PAGE-TEXT");
+  });
+
+  it("flags a turn whose logged context does not rebuild to what was sent", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([])]), search: new FakeSearch() });
+    // The client claims its context was based on v0, but it showed text v0 never had.
+    const context = contextForDoc({ ...doc, text: "text that was never saved" });
+    await app.request("/api/turn", { method: "POST", headers: jsonHeaders(user.id), body: turnBody(doc, { context }) });
+
+    const res = await app.request(`/api/diagnostics?documentId=${doc.id}&sessionId=${SESSION}`, {
+      headers: authHeaders(user.id),
+    });
+    const out = (await res.json()) as DiagnosticsOut;
+    expect(out.sessions[0]!.timeline[0]!.rebuild).toEqual({ verified: false });
+  });
+
+  it("reports a turn whose base version was never stored, instead of dropping it", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([])]), search: new FakeSearch() });
+    await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(doc, { documentVersionId: "v-missing" }),
+    });
+
+    const res = await app.request(`/api/diagnostics?documentId=${doc.id}&sessionId=${SESSION}`, {
+      headers: authHeaders(user.id),
+    });
+    const out = (await res.json()) as DiagnosticsOut;
+    expect(out.sessions[0]!.timeline[0]!.rebuild).toEqual({
+      error: `version v-missing of document ${doc.id} is not stored`,
+    });
+  });
+
+  it("covers just the current session when no document is open", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([llmResult([], { chatMessage: "hi!" })]), search: new FakeSearch() });
+    await app.request("/api/turn", { method: "POST", headers: jsonHeaders(user.id), body: turnBody(null) });
+
+    const res = await app.request(`/api/diagnostics?sessionId=${SESSION}`, { headers: authHeaders(user.id) });
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as DiagnosticsOut;
+    expect(out.document).toBeNull();
+    expect(out.versions).toEqual([]);
+    const turn = out.sessions[0]!.timeline[0]!;
+    expect(turn.response.chatMessage).toBe("hi!");
+    expect(turn.rebuild).toEqual({ verified: true });
+  });
+
+  it("returns 404 for another user's document", async () => {
+    const { repos } = createTestDb();
+    const alice = await seedUser(repos);
+    const bob = await seedUser(repos);
+    const doc = await repos.documents.create(alice.id, { name: "Doc" });
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    const res = await app.request(`/api/diagnostics?documentId=${doc.id}&sessionId=${SESSION}`, {
+      headers: authHeaders(bob.id),
+    });
+    expect(res.status).toBe(404);
   });
 });

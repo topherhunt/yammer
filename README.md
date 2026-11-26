@@ -43,7 +43,7 @@ pnpm install
 # Database
 createdb yammer_dev
 createdb yammer_test
-psql -d yammer_dev -f apps/server/drizzle/0000_init.sql
+for f in apps/server/drizzle/*.sql; do psql -d yammer_dev -f "$f"; done  # every migration, in order
 
 # Environment: fill in DATABASE_URL, ANTHROPIC_API_KEY, OPENAI_API_KEY, TAVILY_API_KEY,
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET

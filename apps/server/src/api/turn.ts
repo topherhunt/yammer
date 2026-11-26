@@ -3,19 +3,17 @@
 //   LlmProvider -> return the RAW envelope { chatMessage, actions (UNvalidated), usage,
 //   raw }. The client owns the reducer + version persistence (client-authoritative
 //   architecture), so nothing here runs applyTurn or appends a Version.
-// The only write is a diagnostic Turn row (for the chat sidebar, spend meter, and
-// diagnostic log), and only when a document the caller owns is named.
+// The only write is the turn log row (turn-log.ts), for successes and failures alike.
 
-import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import type { Usage } from "@yammer/shared";
-import { parseLlmResponse } from "@yammer/core";
 import type { RouteDeps } from "./routes";
 import { requireUser } from "../auth/session";
 import { buildSystemPrompt, renderUserMessage } from "./prompt";
 import { turnRequestSchema } from "./validation";
 import { debugLog } from "../debug";
 import { llmModel } from "../llm-model";
+import { type PendingTurnLog, prepareTurnLog, writeTurnLog } from "./turn-log";
 
 function combineUsage(sttSeconds: number, llmUsage: Usage): Usage {
   return {
@@ -40,27 +38,28 @@ export async function handleTurn(
   if (!parsedBody.success) {
     return c.json(
       {
-        error: "transcript (string) and context (SituationalContext) are required",
+        error: "transcript (string), context (SituationalContext) and the turn-log ids are required",
         detail: parsedBody.error.issues,
       },
       400,
     );
   }
 
-  const { transcript, context } = parsedBody.data;
-  const documentId = parsedBody.data.documentId;
-  const sttSeconds = parsedBody.data.sttSeconds ?? 0;
-  const sttMeta = parsedBody.data.sttMeta ?? null;
+  const req = parsedBody.data;
+  const { transcript, context } = req;
+  const sttSeconds = req.sttSeconds ?? 0;
   const model = llmModel();
   // Set YAMMER_TURN_DEBUG=1 to log each turn's transcript, LLM latency, and the raw
   // model response -- the ground truth for diagnosing an "invalid LLM response".
   const debug = !!process.env.YAMMER_TURN_DEBUG;
+  const system = buildSystemPrompt();
+  const userMessage = renderUserMessage(context, transcript);
   const llmReq = {
-    system: buildSystemPrompt(),
-    messages: [{ role: "user" as const, content: renderUserMessage(context, transcript) }],
+    system,
+    messages: [{ role: "user" as const, content: userMessage }],
     model,
   };
-  const diagContext = { documentId, transcript, sttMeta, sttSeconds, model } as const;
+  const log = await prepareTurnLog(deps.repos, user.id, req, system, userMessage, model);
 
   // Streamed turn: the client asks for it via Accept: text/event-stream. Relay the
   // model's output as it generates -- chat-message text live, then a final `done`
@@ -70,7 +69,7 @@ export async function handleTurn(
     (c.req.header("accept") ?? "").includes("text/event-stream") &&
     typeof deps.llm.completeStreaming === "function"
   ) {
-    return streamTurn(c, deps, user, llmReq, diagContext, debug);
+    return streamTurn(deps, user, llmReq, log, sttSeconds, debug);
   }
 
   // Relay the turn to the model. A provider failure is surfaced (never swallowed)
@@ -80,17 +79,12 @@ export async function handleTurn(
   try {
     llmResult = await deps.llm.complete(llmReq);
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     if (debug) {
-      debugLog("turn", {
-        transcript,
-        ms: Date.now() - startedAt,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      debugLog("turn", { transcript, ms: Date.now() - startedAt, error: message });
     }
-    return c.json(
-      { error: `LLM request failed: ${err instanceof Error ? err.message : String(err)}` },
-      502,
-    );
+    await writeTurnLog(deps.repos, user.id, log, { ok: false, error: message });
+    return c.json({ error: `LLM request failed: ${message}` }, 502);
   }
   if (debug) {
     debugLog("turn", {
@@ -103,7 +97,13 @@ export async function handleTurn(
   }
 
   const usage = combineUsage(sttSeconds, llmResult.usage);
-  await writeDiagnosticTurn(deps, user.id, diagContext, llmResult, usage);
+  await writeTurnLog(deps.repos, user.id, log, {
+    ok: true,
+    chatMessage: llmResult.chatMessage ?? null,
+    actions: llmResult.actions,
+    raw: llmResult.raw,
+    usage,
+  });
 
   return c.json({
     chatMessage: llmResult.chatMessage ?? null,
@@ -113,58 +113,15 @@ export async function handleTurn(
   });
 }
 
-/** Fields the diagnostic Turn write + streaming path both need. */
-interface DiagContext {
-  documentId?: string;
-  transcript: string;
-  sttMeta: unknown;
-  sttSeconds: number;
-  model: string;
-}
-
-/** Record a diagnostic Turn ONLY for a document the caller owns. A foreign or
- * missing documentId simply isn't logged -- the relay persists nothing to it. */
-async function writeDiagnosticTurn(
-  deps: RouteDeps,
-  userId: string,
-  ctx: DiagContext,
-  llmResult: { chatMessage?: string; actions: unknown[]; raw: unknown },
-  usage: Usage,
-): Promise<void> {
-  if (!ctx.documentId) return;
-  const owned = await deps.repos.documents.get(userId, ctx.documentId);
-  if (!owned) return;
-  // Parse purely for diagnostics; the client re-validates the raw actions itself.
-  const parsed = parseLlmResponse({
-    chatMessage: llmResult.chatMessage,
-    actions: llmResult.actions,
-  });
-  await deps.repos.turns.append(userId, {
-    id: randomUUID(),
-    userId,
-    documentId: ctx.documentId,
-    createdAt: new Date().toISOString(),
-    transcript: ctx.transcript,
-    sttMeta: ctx.sttMeta,
-    llmModel: ctx.model,
-    llmRawResponse: llmResult.raw,
-    actions: parsed.ok ? parsed.response.actions : [],
-    ...(parsed.ok && parsed.response.chatMessage !== undefined
-      ? { chatMessage: parsed.response.chatMessage }
-      : {}),
-    usage,
-  });
-}
-
 /** Stream a turn as SSE: `data: {type:"chat", text}` events with the assistant's
  * message so far, then a final `data: {type:"done", chatMessage, actions, usage,
  * raw}` the client applies (or `{type:"error", message}`). */
 function streamTurn(
-  c: Context,
   deps: RouteDeps,
   user: { id: string },
   llmReq: { system: string; messages: { role: "user"; content: string }[]; model: string },
-  ctx: DiagContext,
+  log: PendingTurnLog,
+  sttSeconds: number,
   debug: boolean,
 ): Response {
   const enc = new TextEncoder();
@@ -173,29 +130,44 @@ function streamTurn(
     async start(controller) {
       const send = (obj: unknown) =>
         controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      let acc = "";
       try {
-        let acc = "";
-        let lastChat = "";
-        let emittedActions = 0;
-        const llmResult = await deps.llm.completeStreaming!(llmReq, (delta) => {
-          acc += delta;
-          const chat = partialChatMessage(acc);
-          // Only emit when the visible message text actually grew.
-          if (chat !== lastChat) {
-            lastChat = chat;
-            send({ type: "chat", text: chat });
+        let llmResult;
+        try {
+          let lastChat = "";
+          let emittedActions = 0;
+          llmResult = await deps.llm.completeStreaming!(llmReq, (delta) => {
+            acc += delta;
+            const chat = partialChatMessage(acc);
+            // Only emit when the visible message text actually grew.
+            if (chat !== lastChat) {
+              lastChat = chat;
+              send({ type: "chat", text: chat });
+            }
+            // Emit each action the moment its JSON object is complete, so the client
+            // can apply it while the rest still generates.
+            const actions = parseCompleteActions(acc);
+            for (let k = emittedActions; k < actions.length; k++) {
+              send({ type: "action", action: actions[k] });
+            }
+            emittedActions = actions.length;
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (debug) {
+            debugLog("turn", { transcript: log.transcript, ms: Date.now() - startedAt, error: message });
           }
-          // Emit each action the moment its JSON object is complete, so the client
-          // can apply it while the rest still generates.
-          const actions = parseCompleteActions(acc);
-          for (let k = emittedActions; k < actions.length; k++) {
-            send({ type: "action", action: actions[k] });
-          }
-          emittedActions = actions.length;
-        });
+          await writeTurnLog(deps.repos, user.id, log, {
+            ok: false,
+            error: message,
+            ...(acc ? { partialStream: acc } : {}),
+          });
+          send({ type: "error", message });
+          return;
+        }
         if (debug) {
           debugLog("turn", {
-            transcript: ctx.transcript,
+            transcript: log.transcript,
             ms: Date.now() - startedAt,
             streamed: true,
             actions: llmResult.actions,
@@ -203,8 +175,14 @@ function streamTurn(
             raw: llmResult.raw,
           });
         }
-        const usage = combineUsage(ctx.sttSeconds, llmResult.usage);
-        await writeDiagnosticTurn(deps, user.id, ctx, llmResult, usage);
+        const usage = combineUsage(sttSeconds, llmResult.usage);
+        await writeTurnLog(deps.repos, user.id, log, {
+          ok: true,
+          chatMessage: llmResult.chatMessage ?? null,
+          actions: llmResult.actions,
+          raw: llmResult.raw,
+          usage,
+        });
         send({
           type: "done",
           chatMessage: llmResult.chatMessage ?? null,
@@ -213,11 +191,8 @@ function streamTurn(
           raw: llmResult.raw,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (debug) {
-          debugLog("turn", { transcript: ctx.transcript, ms: Date.now() - startedAt, error: message });
-        }
-        send({ type: "error", message });
+        // A turn-log write failure: the client must not apply a turn that was not logged.
+        send({ type: "error", message: err instanceof Error ? err.message : String(err) });
       } finally {
         controller.close();
       }
