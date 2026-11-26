@@ -25,8 +25,8 @@ describe("usageCost", () => {
     const expected =
       100 * RATES.inputPerToken + 900 * RATES.cachedInputPerToken + 100 * RATES.outputPerToken;
     expect(cost).toBeCloseTo(expected, 12);
-    // Sanity on the concrete dollars: 100*$1/1M + 900*$0.10/1M + 100*$6/1M.
-    expect(cost).toBeCloseTo(0.0001 + 0.00009 + 0.0006, 12);
+    // Sanity on the concrete dollars: 100*$0.10/1M + 900*$0.01/1M + 100*$0.50/1M.
+    expect(cost).toBeCloseTo(0.00001 + 0.000009 + 0.00005, 12);
   });
 
   it("charges STT audio-seconds at the whisper rate", () => {

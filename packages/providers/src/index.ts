@@ -21,6 +21,17 @@ export {
 } from "./openai-llm";
 
 export {
+  createAnthropicLlmProvider,
+  isAnthropicModel,
+  mapAnthropicUsage,
+  parseAnthropicMessage,
+  type AnthropicMessageLike,
+  type AnthropicUsageLike,
+} from "./anthropic-llm";
+
+export { createLlmProviderForModel } from "./select-llm";
+
+export {
   type SearchProviderConfig,
   createSearchProvider,
   MockSearchProvider,

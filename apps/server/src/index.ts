@@ -12,10 +12,11 @@ import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { createLlmProvider, createSearchProvider } from "@yammer/providers";
+import { createLlmProviderForModel, createSearchProvider } from "@yammer/providers";
 import { buildApp } from "./app";
 import { createRepos } from "./db/repos";
 import { schema } from "./db/schema";
+import { llmModel } from "./llm-model";
 import {
   createConcurrencyRegistry,
   sttLimitsFromEnv,
@@ -39,9 +40,9 @@ const sql = postgres(requireEnv("DATABASE_URL"));
 const db = drizzle(sql, { schema });
 const repos = createRepos(db);
 const openaiApiKey = requireEnv("OPENAI_API_KEY");
-const llm = createLlmProvider({
-  apiKey: openaiApiKey,
-  model: process.env.LLM_MODEL ?? "gpt-5.6-luna",
+const llm = createLlmProviderForModel(llmModel(), {
+  openai: openaiApiKey,
+  anthropic: process.env.ANTHROPIC_API_KEY,
 });
 const search = createSearchProvider({ apiKey: requireEnv("TAVILY_API_KEY") });
 

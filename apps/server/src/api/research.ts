@@ -9,6 +9,7 @@ import type { SearchResult, Usage } from "@yammer/shared";
 import type { RouteDeps } from "./routes";
 import { requireUser } from "../auth/session";
 import { debugLog } from "../debug";
+import { llmModel } from "../llm-model";
 import { buildResearchPrompt, renderResearchInput } from "./prompt";
 import {
   MAX_RESEARCH_QUERIES,
@@ -106,7 +107,7 @@ export async function handleResearch(
 
   // One summarization call that digests the pages into a single note. A provider
   // failure here is a 502 too (nothing usable to return).
-  const model = process.env.LLM_MODEL ?? "gpt-5.6-luna";
+  const model = llmModel();
   let llmResult;
   try {
     llmResult = await deps.llm.complete({

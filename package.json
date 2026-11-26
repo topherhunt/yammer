@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "pnpm run dev",
     "dev": "pnpm --filter @yammer/server dev",
     "build": "pnpm --filter @yammer/web build",
     "typecheck": "pnpm -r typecheck",

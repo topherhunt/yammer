@@ -7,17 +7,17 @@
 import OpenAI from "openai";
 import { type LlmProvider, type LlmRequest, type LlmResult, type Usage } from "@yammer/shared";
 
-/** Config for the real (OpenAI GPT-5.6 Luna/Terra) LLM provider. */
+/** Config for a real LLM provider (OpenAI or Anthropic). */
 export interface LlmProviderConfig {
   apiKey: string;
-  /** Model id, e.g. "gpt-5.6-luna" (dev) or "gpt-5.6-terra" (prod). */
+  /** Default model id, e.g. "claude-haiku-5-5" or "gpt-5.6-luna". */
   model: string;
   /** Override the API base URL (OpenRouter, a proxy, tests). */
   baseUrl?: string;
-  /** Reasoning effort for the GPT-5 family. Lower = far lower latency (the model
-   * "thinks" less before answering) at some cost to hard-reasoning accuracy. A UI
-   * turn (map speech -> actions) is not a hard reasoning task, so we default LOW,
-   * not the model's heavier default. Raise to "medium" if action accuracy slips. */
+  /** Reasoning effort (OpenAI `reasoning.effort`, Anthropic `output_config.effort`).
+   * Lower = far lower latency at some cost to hard-reasoning accuracy. A UI turn
+   * (map speech -> actions) is not a hard reasoning task, so we default LOW, not
+   * the model's heavier default. Raise to "medium" if action accuracy slips. */
   reasoningEffort?: "low" | "medium" | "high";
 }
 

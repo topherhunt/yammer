@@ -4,18 +4,18 @@ import type { Usage } from "@yammer/shared";
 // turns: STT audio-seconds x rate + inference tokens x per-model rate (input,
 // cached-input, and output priced separately). Pure and unit-tested.
 //
-// Rates reflect the dev defaults from plan.md: gpt-realtime-whisper STT at
-// $0.017/min, and GPT-5.6 Luna at $1/1M input, $6/1M output, with the 90%
-// cached-input discount ($0.10/1M). ASSUMPTION: cachedInputTokens is a subset
-// of inputTokens (the OpenAI reporting convention), so billed full-price input
-// is (inputTokens - cachedInputTokens) and cached tokens count once toward the
-// token display, not twice.
+// Rates reflect the defaults from plan.md: gpt-realtime-whisper STT at
+// $0.017/min, and Claude Haiku 5.5 at $0.10/1M input, $0.50/1M output, with
+// cache reads at $0.01/1M (cache writes bill 1.25x but count as plain input
+// here). ASSUMPTION: cachedInputTokens is a subset of inputTokens (the shared
+// Usage convention), so billed full-price input is (inputTokens -
+// cachedInputTokens) and cached tokens count once toward the token display.
 
 export const RATES = {
   sttPerSecond: 0.017 / 60,
-  inputPerToken: 1 / 1_000_000,
-  cachedInputPerToken: 0.1 / 1_000_000,
-  outputPerToken: 6 / 1_000_000,
+  inputPerToken: 0.1 / 1_000_000,
+  cachedInputPerToken: 0.01 / 1_000_000,
+  outputPerToken: 0.5 / 1_000_000,
 } as const;
 
 export function usageCost(u: Usage): number {

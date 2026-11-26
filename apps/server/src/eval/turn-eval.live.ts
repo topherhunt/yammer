@@ -2,8 +2,8 @@
 // cases.ts. This file is named *.live.ts (NOT *.test.ts) so neither `pnpm test`
 // nor the root suite nor CI ever discovers it -- it runs ONLY via the dedicated
 // `pnpm --filter @yammer/server eval:live` config. It is additionally guarded at
-// runtime: it SKIPS (never fails, never spends) unless BOTH YAMMER_LIVE=1 and
-// OPENAI_API_KEY are set.
+// runtime: it SKIPS (never fails, never spends) unless BOTH YAMMER_LIVE=1 and the
+// API key for the eval model's vendor are set.
 //
 // Cost is hard-capped: a conservative projection is checked BEFORE every network
 // call and the actual usage is metered after, both against YAMMER_LIVE_BUDGET_USD
@@ -12,7 +12,7 @@
 
 import { afterAll, beforeAll, describe, it } from "vitest";
 
-import { createLlmProvider } from "@yammer/providers";
+import { createLlmProviderForModel, isAnthropicModel } from "@yammer/providers";
 import { parseLlmResponse } from "@yammer/core";
 import type { LlmProvider } from "@yammer/shared";
 
@@ -26,18 +26,19 @@ import {
   parseBudgetUsd,
 } from "./cost";
 
-const live = process.env.YAMMER_LIVE === "1" && !!process.env.OPENAI_API_KEY;
+const model = process.env.LLM_EVAL_MODEL ?? DEFAULT_MODEL;
+const keyVar = isAnthropicModel(model) ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+const live = process.env.YAMMER_LIVE === "1" && !!process.env[keyVar];
 
 if (!live) {
   const why =
     process.env.YAMMER_LIVE !== "1"
       ? "YAMMER_LIVE is not \"1\""
-      : "OPENAI_API_KEY is not set";
+      : `${keyVar} is not set (needed for ${model})`;
   // One clear line so an operator running eval:live sees exactly why nothing spent.
   console.log(`[live-eval] SKIPPED -- ${why}. No API calls made, no spend.`);
 }
 
-const model = process.env.LLM_EVAL_MODEL ?? DEFAULT_MODEL;
 // NOTE: the budget cap is parsed INSIDE the live branch (see beforeAll below), never
 // at module scope, so a bad YAMMER_LIVE_BUDGET_USD can't crash the free skip path.
 
@@ -54,6 +55,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
   let budgetUsd: number;
   let provider: LlmProvider;
   let aborted = false;
+  const latenciesMs: number[] = [];
 
   beforeAll(() => {
     // Only reached when the suite actually runs (live === true), so the key is
@@ -61,7 +63,10 @@ suite("live LLM turn eval on the golden instruction cases", () => {
     // path free and crash-proof even when YAMMER_LIVE_BUDGET_USD is malformed.
     budgetUsd = parseBudgetUsd(process.env.YAMMER_LIVE_BUDGET_USD);
     accountant = new CostAccountant(budgetUsd);
-    provider = createLlmProvider({ apiKey: process.env.OPENAI_API_KEY!, model });
+    provider = createLlmProviderForModel(model, {
+      openai: process.env.OPENAI_API_KEY,
+      anthropic: process.env.ANTHROPIC_API_KEY,
+    });
   });
 
   for (const c of cases) {
@@ -95,6 +100,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
         throw err;
       }
 
+      const startedAt = Date.now();
       const result = await provider.complete({
         system,
         model,
@@ -104,6 +110,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
         // longer run to the model default max and overshoot the hard cap.
         maxTokens: CONSERVATIVE_OUTPUT_TOKENS,
       });
+      latenciesMs.push(Date.now() - startedAt);
 
       // Meter the ACTUAL spend against the cap (throws if it somehow breaches).
       try {
@@ -138,6 +145,9 @@ suite("live LLM turn eval on the golden instruction cases", () => {
     const total = accountant.total();
     const count = accountant.count();
     const avg = count > 0 ? total / count : 0;
+    const sorted = [...latenciesMs].sort((a, b) => a - b);
+    const medianMs = sorted.length ? sorted[Math.floor(sorted.length / 2)]! : 0;
+    const meanMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
 
     accountant.appendLedger(defaultLedgerPath(), {
       timestamp: new Date().toISOString(),
@@ -147,12 +157,14 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       totalUsd: total,
       avgUsdPerCase: avg,
       capUsd: budgetUsd,
+      medianMs,
+      meanMs,
     });
 
     console.log(
       `[live-eval] model=${model} cases=${count} ` +
         `total=$${total.toFixed(6)} avg=$${avg.toFixed(6)}/case ` +
-        `cap=$${budgetUsd.toFixed(2)}`,
+        `cap=$${budgetUsd.toFixed(2)} latency median=${medianMs}ms mean=${meanMs}ms`,
     );
   });
 });

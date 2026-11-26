@@ -26,16 +26,19 @@ export interface Pricing {
 // Rate table (USD). cachedInput encodes the 90% cached-input discount (a tenth of
 // the input rate). Numbers mirror the reference costs in CLAUDE.md.
 // The "default" row is the documented fallback used when a model id is not in the
-// table: it equals Luna, the dev default, so an unrecognized id is priced (and
-// budgeted) as the cheap dev model rather than crashing a run mid-flight.
+// table: it equals Luna (well above Haiku), so an unrecognized id is priced and
+// budgeted conservatively rather than crashing a run mid-flight.
 export const PRICING: Record<string, Pricing> = {
   "gpt-5.6-luna": { input: 1, cachedInput: 0.1, output: 6, sttPerMin: 0.017 },
   "gpt-5.6-terra": { input: 2.5, cachedInput: 0.25, output: 15, sttPerMin: 0.017 },
+  // Prompt <= 100K tokens (turns are far below that). Cache writes bill 1.25x input
+  // but are priced at `input` here: Usage does not separate them.
+  "claude-haiku-5-5": { input: 0.1, cachedInput: 0.01, output: 0.5, sttPerMin: 0.017 },
   default: { input: 1, cachedInput: 0.1, output: 6, sttPerMin: 0.017 },
 };
 
-/** The dev-default model id -- also the model the "default" pricing row mirrors. */
-export const DEFAULT_MODEL = "gpt-5.6-luna";
+/** The eval's default model id (the app's default, see apps/server/src/llm-model.ts). */
+export const DEFAULT_MODEL = "claude-haiku-5-5";
 
 /** Hard budget cap used when YAMMER_LIVE_BUDGET_USD is unset/empty. */
 export const DEFAULT_BUDGET_USD = 0.5;

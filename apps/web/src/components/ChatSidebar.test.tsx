@@ -38,8 +38,8 @@ describe("ChatSidebar", () => {
 
     // 1000 input + 100 output tokens.
     expect(container.querySelector(".qa-spend-tokens")?.textContent).toBe("1,100 tokens");
-    // 100*$1/1M + 900*$0.10/1M + 100*$6/1M = $0.00079.
-    expect(container.querySelector(".qa-spend-usd")?.textContent).toBe("$0.0008");
+    // 100*$0.10/1M + 900*$0.01/1M + 100*$0.50/1M = $0.000069.
+    expect(container.querySelector(".qa-spend-usd")?.textContent).toBe("$0.0001");
   });
 
   it("folds a research turn's usage into the spend meter alongside LLM turns", async () => {

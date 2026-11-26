@@ -30,7 +30,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
 | FE state | Zustand | Tiny, testable store; the app state is a plain object we can drive from tests. |
 | Styling | Tailwind (utility-first) | Matches the "compose from utilities first" preference. Component classes only for genuine multi-state widgets (the listening indicator, chat bubbles). |
 | Backend | **Hono** (on Node via `@hono/node-server`) | Yes, Hono is the modern pick you were reaching for: tiny, fast, first-class TS, runtime-portable. Express would also be fine; Hono wins on DX and types. |
-| LLM providers | Provider abstraction over **OpenAI direct** (GPT-5.6 family) primary; Anthropic + OpenRouter adapters behind the same seam | Decision: dev = **GPT-5.6 Luna**, prod = **GPT-5.6 Terra** (see §11). Same family = dev/prod parity on tool-calling + structured output. Model is a config string; other providers are drop-in via the adapter. |
+| LLM providers | Provider abstraction: **Anthropic direct** (raw Messages API) primary, OpenAI adapter behind the same seam | Decision: **Claude Haiku 5.5** in dev and prod (see §11). Model is a config string (`LLM_MODEL`); `claude-*` routes to Anthropic, anything else to OpenAI. |
 | STT (transcription) | **`gpt-realtime-whisper`** ($0.017/min, streaming) over a backend WebSocket, behind an `SttProvider` interface | This is the transcription-only streaming model -- NOT the pricey speech-to-speech `gpt-realtime-2.1` ($32/$64 per 1M audio tokens). Cheaper non-streaming alternatives (`gpt-4o-transcribe` $0.006/min, `gpt-4o-mini-transcribe` $0.003/min) are drop-in behind the same interface if we ever trade latency for cost. iOS/WebKit make Web Speech unreliable, so cloud STT is the cross-device default. See §7. |
 | Wake word (restart-from-pause) | **Vosk (`vosk-browser`)** (WASM, on-device) | Fully open-source (Apache-2.0), **keyless, no registration**, runs 100% locally in-browser -- no audio leaves the device, no per-use cost, works on iOS/WebKit. ~40MB model (cached); more CPU than a purpose-built spotter but fine for a single pause-time phrase. Enables hands-free "resume listening" without a click. See §7. (Chosen over Picovoice Porcupine specifically to avoid a key/registration.) |
 | Web search (research) | DIY pipeline behind a `SearchProvider` interface; default **Tavily** (or Exa) | We control the search -> pick -> fetch -> **summarize-to-notebook** flow ourselves rather than using the model's hosted `web_search` tool, so raw pages never bloat context and it stays provider-neutral. See §8. |
@@ -72,7 +72,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
    └───────────────┬─────────────────────────────────────────────────┘
                    │
       ┌────────────┴───────────┐        ┌──────────────────────────────┐
-      │ PostgreSQL (users,     │        │ GPT-5.6 (Luna dev/Terra prod)│
+      │ PostgreSQL (users,     │        │ Claude Haiku 5.5 (dev + prod)│
       │ documents, versions,   │        │ + OpenAI Realtime STT        │
       │ turns, settings)       │        │ (provider abstraction)       │
       └────────────────────────┘        └──────────────────────────────┘
@@ -173,7 +173,7 @@ interface LlmProvider {
   }): Promise<{ chatMessage?: string; actions: unknown[]; usage: Usage }>;
 }
 ```
-Default implementation targets the **OpenAI Responses API** (GPT-5.6 Luna/Terra) with JSON-schema structured output. Anthropic and OpenRouter adapters sit behind the same interface for portability. **Structured output (schema-constrained), not free-form tool calls**, because we want a deterministic, validatable envelope every turn.
+Default implementation targets the **Anthropic Messages API** (Claude Haiku 5.5, raw `fetch`), with the envelope returned as the input of one forced tool call; the OpenAI Responses adapter (JSON-schema structured output) sits behind the same interface. Either way the model returns a **deterministic, validatable envelope every turn**, never free-form tool use.
 
 ### System prompt (assembled per turn)
 - Role + editing philosophy: **maximally preserve the speaker's exact voice and wording; only reword when explicitly asked.**
@@ -296,7 +296,7 @@ Designed so **as much as possible is unit-tested** (your explicit requirement), 
   - LLM/STT providers tested against a **mock provider** with canned structured responses -- no real API calls, no spend.
 - **Integration (Vitest):** server handlers (`/api/turn`, `/api/research`, CRUD) against a real ephemeral Postgres (Testcontainers or a disposable test DB) and mock LLM.
 - **E2E (Playwright), mocked:** full flows with STT mocked (inject transcripts) and LLM mocked: "dictate a paragraph," "reword paragraph 3," "show edit history and restore version N," "load document by name," "scroll to top," "research X." Assert against rendered content and `qa-*` selectors (not user-visible copy). This is the default suite -- fast, free, runs on every change/CI.
-- **Live-API tier (`test:live`, real spend, opt-in):** a small curated subset that exercises the real STT + real LLM against Luna, so we cover genuine model behavior (structured-output validity, edit accuracy, endpointing). Design so cost is controlled and *tracked every run*:
+- **Live-API tier (`test:live`, real spend, opt-in):** a small curated subset that exercises the real STT + real LLM against Haiku, so we cover genuine model behavior (structured-output validity, edit accuracy, endpointing). Design so cost is controlled and *tracked every run*:
   - A **cost-accounting harness** wraps every provider call, sums `usage` (STT seconds x rate + tokens x per-model rate), and after the run prints a per-test and total-USD breakdown; the totals are appended to a `test-costs.jsonl` ledger so spend over time is visible.
   - A **hard per-run budget cap** (env-configurable, e.g. $0.25): the harness aborts the live suite if projected/accumulated cost exceeds it, so a runaway loop can't rack up a bill.
   - Kept **small and stable** (a handful of representative flows), gated behind an explicit script + env flag so it never runs by accident in CI or on a normal `pnpm test`. Per your global spending rule, this is the only test path that touches the real-dollar budget, and it announces its cost.
@@ -316,13 +316,15 @@ Designed so **as much as possible is unit-tested** (your explicit requirement), 
 
 **Context limits.** Your plan is right: periodically **compact old chat/edit history into a summary block**, keep the last few raw edits verbatim, and always include the full current document text (a 50-page doc is only ~30k tokens). We'll make the compaction threshold a setting. No fancier memory system needed for v1.
 
-**Model choice (researched July 2026).** Decision: **GPT-5.6 Luna in dev, GPT-5.6 Terra in prod**, both via OpenAI direct, behind a provider abstraction. Your hypothesis holds up. Pricing per 1M tokens (input/output): Luna $1/$6, Terra $2.50/$15, Sol $5/$30, Kimi K2.5 $0.60/$2.50, DeepSeek V4 Flash $0.14/$0.28, Sonnet 5 $2/$10 (intro, then $3/$15), Haiku 4.5 $1/$5.
+**Model choice (decided November 2026).** Decision: **Claude Haiku 5.5** (`claude-haiku-5-5`) in dev AND prod, via the Anthropic Messages API called directly with `fetch` (no SDK), behind the provider abstraction. It replaced GPT-5.6 Luna (dev) / Terra (prod) after a head-to-head on the 28-case live turn eval (`apps/server/src/eval`), two full runs each: Haiku passed 55/56, Luna 54/56; median turn latency ~0.67s vs ~1.45s; ~$0.00012 vs ~$0.0006 per turn. Pricing per 1M tokens (input/output): Haiku 5.5 $0.10/$0.50 (prompts <= 100K tokens; cache reads $0.01), Luna $1/$6, Terra $2.50/$15.
 
 Rationale:
-- **Dev/prod parity is the real win**, not cost. Luna and Terra are the same GPT-5.6 generation, same Responses API with programmatic tool calling, same structured-output semantics -- so the prompt behaves consistently and we debug one model family, not two. Luna reliably returns strict parseable JSON (confirmed in testing writeups), which is exactly what the Action protocol demands.
-- **Cost is a non-issue in dev** for a single user (pennies per session), so DeepSeek's ~7x cheaper input isn't worth breaking parity. We keep the provider seam so we can drop to DeepSeek/Kimi if volume ever makes cost matter.
-- **Our usage pattern is input-heavy, output-light** (full document in each turn, small Action JSON out), so input price + prompt caching dominate. GPT-5.6's 90% cached-input discount makes the mostly-stable document context cheap to resend each turn.
-- **Caveat to watch:** Luna's long-context recall is weak (41.3% vs Terra's 89.6%). Our per-turn payload (~30k tokens for 50 pages) is short-context territory where Luna is fine, but for genuinely large documents Luna's accuracy at pinpointing a paragraph for find/replace may degrade. We'll add a large-document edit-accuracy eval before trusting Luna there; Terra covers prod regardless. Sonnet 5 is the natural prod alternative if we ever want Anthropic-grade writing -- the abstraction makes that a config flip.
+- **Quality held, latency halved.** Latency is what a voice user feels on every turn; Haiku answers about twice as fast with no measured loss in action accuracy.
+- **One model for dev and prod** keeps parity (the reason Luna/Terra were paired) without a pricier prod tier. If prod quality ever needs more, Sonnet 5.5 is a config flip (`LLM_MODEL`).
+- **Envelope via one forced tool call** (`yammer_turn`), not strict JSON output: strict schemas must close every object, and the per-action union is deliberately open (the caller's Zod validation is the gate). The tool's streamed `input_json_delta` fragments are the envelope JSON, so turn streaming works unchanged. A forced tool skips thinking; `output_config.effort` defaults to `low` (`LLM_REASONING_EFFORT`).
+- **Input-heavy, output-light usage** (full document in, small Action JSON out): the system prompt is cached (`cache_control`), so turns during a session read it at 0.1x.
+- **OpenAI stays for STT** (`gpt-realtime-whisper`), and the OpenAI LLM adapter remains selectable: any non-`claude-*` `LLM_MODEL` routes to it.
+- **Caveat to watch:** the large-document edit-accuracy eval is still unwritten; run it before trusting Haiku on very long documents.
 
 ---
 
@@ -333,7 +335,7 @@ Rationale:
 - Hosted multi-user web app + Google auth + Postgres, multi-device sync (§4).
 - Keys available: OpenAI / Anthropic / OpenRouter.
 - Devices: desktop Chrome/Safari + iOS Chrome/Safari (mobile first-class).
-- Models: **Luna dev / Terra prod**, no auto-failover for now -- single-family for parity, revisit Sonnet / Claude 5 Haiku later (§11).
+- Models: **Claude Haiku 5.5 in dev and prod**, no auto-failover for now; Sonnet 5.5 is the step up if needed (§11).
 - STT: **`gpt-realtime-whisper` streaming** -- latency prioritized, cost is a non-concern (§7).
 - Mic UX: tap-to-start gate; listen/pause/mute; local **"Yammer, wake up"** wake-word resume (Vosk / `vosk-browser`, open-source + keyless); **explicit, cautious** AI-interpreted stop; pause-on-background/resume-on-foreground; send + mute/unmute SFX (§7).
 - Correction: fading edit highlights, corrections-as-next-edit (§9).
@@ -356,7 +358,7 @@ Each phase ends green (tests pass) and demoable.
 - **Phase 3 -- Frontend wiring.** CodeMirror document panel, chat sidebar, dialogs (menu/help/load/history), Zustand store, theme (system/light/dark), apply actions to real UI. Full mouse/keyboard operability. Playwright flows with mocked STT+LLM.
 - **Phase 4 -- Voice.** `SttProvider` + `gpt-realtime-whisper` WS proxy, tap-to-start gate, listen/pause/mute state machine, Vosk wake-word resume, pulse + radial indicators, optimistic-send grace window, AI-interpreted stop. The first real "talk to it" build.
 - **Phase 5 -- Research.** `/api/research` search (Tavily) + read + summarize-to-notebook, thinking-status streaming, `research` action.
-- **Phase 6 -- Polish + hardening.** STT-correction UX, spend meter, downloadable diagnostic log, accessibility pass, prompt-eval golden set, real-model tuning (incl. large-doc edit-accuracy eval for Luna), error surfacing, settings screen.
+- **Phase 6 -- Polish + hardening.** STT-correction UX, spend meter, downloadable diagnostic log, accessibility pass, prompt-eval golden set, real-model tuning (incl. large-doc edit-accuracy eval), error surfacing, settings screen.
 - **Phase 7 -- Comprehensive multi-agent audit (do once the app is feature-complete).** A series of thorough fan-out, multi-agent scans for remaining issues -- the parallel reviews during the build repeatedly surfaced real reliability and security problems, so make this a deliberate, budgeted pass rather than an afterthought. Fan out independent agents per dimension, then **adversarially verify** each finding (a second agent tries to refute it) before it makes the fix list, and prioritize by user impact. Dimensions to cover:
   - **Reliability:** every hardware/network seam (mic, STT socket, DB), error handling and surfacing (no silent failures), durability and the append-only invariants, retry/reconnect/timeout coverage, concurrency and races. This is the charter's "never lose the writing / never a silent dead mic" surface.
   - **Security:** authn/authz and per-user isolation, input validation at every boundary, injection/XSS, secret handling, the WS/`/api` edge (Origin, pre-auth DoS, rate limiting), and per-user/cumulative spend ceilings.
@@ -383,7 +385,7 @@ Each phase ends green (tests pass) and demoable.
 Deployed to an existing **Racknerd VPS** (ultra-budget), alongside other apps, fronted by **Caddy** as the reverse proxy (host-based routing on a shared IP, automatic TLS). This app is just another Node process: the Hono server serves the built React assets and the API, including the WebSocket STT proxy -- Caddy proxies WebSockets transparently, so no special infra. **No Fly/Render/Vercel.**
 
 - **Database:** reuse the VPS's existing Postgres server; create a **new database** for this app with its own tables/migrations. No managed DB service.
-- **Secrets:** API keys (OpenAI, Tavily, Google OAuth client) live in server-side env on the VPS, never in the browser bundle.
+- **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client) live in server-side env on the VPS, never in the browser bundle.
 - **Deploy:** a lightweight script (you'll share your existing pattern from the other apps when we get there). Deployment is explicitly **later** -- not part of the initial build. Design keeps it a plain `node`-runnable server so it drops onto the box with minimal ceremony.
 - **Process/ports:** app listens on a local port; Caddy maps the public hostname to it. (Details TBD against your existing Caddyfile.)
 
@@ -483,7 +485,7 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 
 - **`chatMessage: null` rejected valid turns -- FIXED (root cause).** The envelope schema had `chatMessage: z.string().optional()`, but the model expresses "no message" (which the prompt tells it to do for routine actions) as JSON `null` -- rejected, sinking the whole turn. So *any* routine action with no chat message failed ("close the dialog" issued a valid action + null message → invalid). Schema is now `.nullish().transform(v => v ?? undefined)`. This was the bug behind the intermittent "Invalid LLM response: Expected string, received null".
 - **Turn retry + raw logging -- DONE.** A turn now retries up to 3× on BOTH a request failure (transient 502) and an invalid response, with linear backoff, before surfacing an error. On an invalid response the FULL raw envelope is logged to the browser console (always) and, with `YAMMER_TURN_DEBUG=1`, the server logs transcript + LLM latency + raw response. A UI-driving AI emitting bad commands is UI-breaking, so this is treated as a hard error, not swallowed.
-- **Latency -- reasoning effort is the big lever.** GPT-5.6 is a reasoning model; with no `reasoning.effort` set it defaults to heavier thinking (multi-second turns). Now defaults to **`low`** (`LLM_REASONING_EFFORT` env, `low|medium|high`) -- the dominant win. Also cut the VAD end-of-speech hangover (`redemptionMs` 800→500) so the turn starts sooner. Measure with `YAMMER_TURN_DEBUG`. **Bigger structural win still on the table: stream the LLM response** (SSE, incremental chatMessage) so the reply appears token-by-token instead of after the full structured generation -- deferred (touches the relay + client apply path).
+- **Latency -- model and effort are the big levers.** Haiku 5.5 with a forced tool call answers in ~0.67s median vs ~1.45s for GPT-5.6 Luna (§11). Effort defaults to **`low`** on both adapters (`LLM_REASONING_EFFORT` env, `low|medium|high`); on GPT-5.6, leaving it unset meant multi-second turns. Also cut the VAD end-of-speech hangover (`redemptionMs` 800→500) so the turn starts sooner. Measure with `YAMMER_TURN_DEBUG`. **Bigger structural win still on the table: stream the LLM response** (SSE, incremental chatMessage) so the reply appears token-by-token instead of after the full structured generation -- deferred (touches the relay + client apply path).
 - **Chat right-alignment -- FIXED.** The grid animation wrapper made `max-w-[85%]` resolve against a shrink-wrapped grid item, so user bubbles landed erratically. Width cap + alignment now live on the outer flex item per kind (user → `self-end`, AI → `self-start`, status/error → `self-stretch`).
 - **Wake word -- keyed on "wake up".** "Yammer" is mis-heard by the small model; the trigger is now the reliably-recognized **"wake up"** (grammar includes both; full "Yammer, wake up" still works).
 - **Background auto-pause -- extended.** `visibilitychange` only catches tab-switches; added `window` blur/focus so capture also pauses when the whole window loses focus behind another app.

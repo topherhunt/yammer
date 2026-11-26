@@ -16,12 +16,12 @@ You speak -> speech becomes text -> the text plus rich situational context goes 
 
 ## Stack
 
-TypeScript pnpm monorepo. React + Vite + CodeMirror 6 + Zustand + Tailwind (web), Hono + Drizzle + PostgreSQL (server), Google OAuth. LLM via OpenAI GPT-5.6, speech-to-text via OpenAI `gpt-realtime-whisper`, web search via Tavily, wake word via [Vosk](https://alphacephei.com/vosk/) running in the browser.
+TypeScript pnpm monorepo. React + Vite + CodeMirror 6 + Zustand + Tailwind (web), Hono + Drizzle + PostgreSQL (server), Google OAuth. LLM via Anthropic Claude Haiku 5.5, speech-to-text via OpenAI `gpt-realtime-whisper`, web search via Tavily, wake word via [Vosk](https://alphacephei.com/vosk/) running in the browser.
 
 ```
 packages/shared     the contract: Action/AppState types, Zod schemas, provider interfaces
 packages/core       pure domain: edit engine, reducer, history, context assembler
-packages/providers  OpenAI + Tavily adapters
+packages/providers  Anthropic + OpenAI + Tavily adapters
 apps/server         Hono API, STT WebSocket proxy, Postgres/Drizzle, auth, live-eval harness
 apps/web            React UI, CodeMirror editor, voice pipeline, chat sidebar
 ```
@@ -32,7 +32,7 @@ apps/web            React UI, CodeMirror editor, voice pipeline, chat sidebar
 
 - Node 20+ and pnpm 8
 - PostgreSQL
-- API keys for OpenAI and Tavily
+- API keys for Anthropic, OpenAI and Tavily
 - A Google OAuth client (web application type)
 
 ### Setup
@@ -45,7 +45,7 @@ createdb yammer_dev
 createdb yammer_test
 psql -d yammer_dev -f apps/server/drizzle/0000_init.sql
 
-# Environment: fill in DATABASE_URL, OPENAI_API_KEY, TAVILY_API_KEY,
+# Environment: fill in DATABASE_URL, ANTHROPIC_API_KEY, OPENAI_API_KEY, TAVILY_API_KEY,
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET
 cp apps/server/.env.example apps/server/.env
 
@@ -77,7 +77,7 @@ pnpm typecheck
 An opt-in live-API eval runs golden instruction cases against the real model. It is cost-accounted, hard-capped by `YAMMER_LIVE_BUDGET_USD` (default $0.50), and skips unless enabled:
 
 ```sh
-YAMMER_LIVE=1 pnpm --filter @yammer/server eval:live   # needs OPENAI_API_KEY; a few cents per run
+YAMMER_LIVE=1 pnpm --filter @yammer/server eval:live   # needs ANTHROPIC_API_KEY; well under a cent per run on Haiku
 ```
 
 ## Docs

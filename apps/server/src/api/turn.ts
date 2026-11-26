@@ -15,6 +15,7 @@ import { requireUser } from "../auth/session";
 import { buildSystemPrompt, renderUserMessage } from "./prompt";
 import { turnRequestSchema } from "./validation";
 import { debugLog } from "../debug";
+import { llmModel } from "../llm-model";
 
 function combineUsage(sttSeconds: number, llmUsage: Usage): Usage {
   return {
@@ -50,7 +51,7 @@ export async function handleTurn(
   const documentId = parsedBody.data.documentId;
   const sttSeconds = parsedBody.data.sttSeconds ?? 0;
   const sttMeta = parsedBody.data.sttMeta ?? null;
-  const model = process.env.LLM_MODEL ?? "gpt-5.6-luna";
+  const model = llmModel();
   // Set YAMMER_TURN_DEBUG=1 to log each turn's transcript, LLM latency, and the raw
   // model response -- the ground truth for diagnosing an "invalid LLM response".
   const debug = !!process.env.YAMMER_TURN_DEBUG;

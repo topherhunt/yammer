@@ -26,7 +26,7 @@ This is a real tool for a real person. Reliability and low friction matter more 
 ### Locked decisions (see plan.md for rationale)
 
 - **Stack:** TypeScript everywhere. pnpm monorepo. React + Vite frontend, CodeMirror 6 editor, Zustand, Tailwind. Hono backend on Node. PostgreSQL + Drizzle. Google OAuth.
-- **LLM:** GPT-5.6 **Luna** in dev, **Terra** in prod (same family = dev/prod parity), via OpenAI direct behind `LlmProvider`. Structured output, not free-form tool calls.
+- **LLM:** Claude **Haiku 5.5** (`claude-haiku-5-5`) in dev and prod, via the Anthropic Messages API called with raw `fetch` (no SDK) behind `LlmProvider`. The envelope comes back as one forced tool call, not free-form tool use. It beat GPT-5.6 Luna on the live eval (plan.md §11); the OpenAI adapter remains selectable via `LLM_MODEL`.
 - **STT:** `gpt-realtime-whisper` (streaming transcription, $0.017/min) over a backend WebSocket proxy. NOT the speech-to-speech `gpt-realtime-2.1`. Web Speech is a desktop-Chrome-only fallback.
 - **Voice UX:** tap-to-start gate; three states (listening / paused / muted). Pause keeps a local **Vosk** (`vosk-browser`) wake-word spotter alive -- open-source (Apache-2.0), keyless, 100% on-device; **"Yammer, wake up"** resumes hands-free. Stop is AI-interpreted from any *explicit* phrasing (bare "stop" must not pause). SFX on send and mute/unmute. Pause on tab-background, resume on foreground.
 - **Research:** DIY pipeline (search -> LLM picks pages -> fetch -> summarize-to-notebook), default provider **Tavily**. Only the digested summary enters context, never raw pages. Never invoked unprompted.
@@ -55,14 +55,14 @@ The user has explicitly authorized **limited** real API spend for a dedicated **
 **Ask the user FIRST if any of these:**
 - Projected **total for a run >= $1.00**, or any **single case >= $0.02**.
 - You are materially growing the case count, raising `YAMMER_LIVE_BUDGET_USD`, or running in a loop that compounds cost.
-- Switching the eval model to a pricier tier (e.g. Terra/Sol vs Luna).
+- Switching the eval model to a pricier tier (anything above Haiku, e.g. Sonnet, Luna, Terra).
 
 **Always:**
 - The harness enforces a hard budget cap (`YAMMER_LIVE_BUDGET_USD`, default $0.50) that aborts the run if cumulative cost exceeds it.
 - After each run, **report actual cost** (from returned `usage`) vs the estimate, and append a per-run line to `test-costs.jsonl` (gitignored).
 - STT/audio live tests bill per audio-minute (~$0.017/min) -- keep clips to a few seconds.
 
-Reference cost (per 1M tokens, input/output): gpt-5.6-luna $1/$6, terra $2.50/$15. A ~12-case LLM turn eval on Luna is roughly ~$0.05-0.10 per full run (each case ~half a cent), comfortably inside the standing green light.
+Reference cost (per 1M tokens, input/output): claude-haiku-5-5 $0.10/$0.50, gpt-5.6-luna $1/$6, terra $2.50/$15. The 28-case LLM turn eval costs ~$0.003 per full run on Haiku (~$0.02 on Luna), comfortably inside the standing green light.
 
 ## Testing
 

@@ -161,6 +161,8 @@ function stateForCase(c: EvalCase): AppState {
     undoStack: history.map((v) => v.id),
     undoCursor: history.length - 1,
     openDialog: c.openDialog ?? null,
+    // Where a live session's cursor sits: after the last edit, i.e. the end.
+    cursor: c.docText.length,
     listening: "listening",
     documentScroll: { firstVisibleLine: 1, lastVisibleLine: lineCount, totalLines: lineCount },
   });
@@ -207,9 +209,13 @@ export const cases: EvalCase[] = [
         !has(ins.text, "new line:"),
         `insert_text must not echo the "New line:" command literally; got "${ins.text}"`,
       );
-      // Appending: a plain-string position must be "end", never "start".
+      // Appending: the cursor sits at the document end, so "cursor" and "end" are the
+      // same spot; "start" is wrong.
       if (typeof ins.position === "string") {
-        ensure(ins.position === "end", `append should target end, got "${ins.position}"`);
+        ensure(
+          ins.position === "end" || ins.position === "cursor",
+          `append should target end (or the cursor, which is there), got "${ins.position}"`,
+        );
       }
     },
   },
@@ -376,7 +382,7 @@ export const cases: EvalCase[] = [
     },
   },
   {
-    name: "restoring one paragraph to an earlier version becomes a restore_fragment",
+    name: "restoring one paragraph to an earlier version first reads that version (read_version v0)",
     docText:
       "Intro stays as it is.\nThe methods section was rewritten and the user dislikes the new wording.",
     priorTexts: [
@@ -385,14 +391,11 @@ export const cases: EvalCase[] = [
     openDialog: "history",
     transcript: "Put just the methods paragraph back the way it was in the earlier version.",
     assert: ({ actions }) => {
-      // Promise: a PARTIAL restore (restore_fragment), not a full restore_version.
-      const frag = pick(actions, "restore_fragment");
-      ensure(
-        frag.find.trim().length > 0 &&
-          typeof frag.seq === "number" &&
-          frag.seq >= 0,
-        "restore_fragment must anchor on current text and name a source version seq",
-      );
+      // The old wording is not in context, so the prompt's two-step applies: load it
+      // now, restore_fragment next turn. A whole-document restore_version is wrong.
+      const read = pick(actions, "read_version");
+      ensure(read.seq === 0, `read_version should open v0 (the earlier version), got v${read.seq}`);
+      ensureAbsent(actions, "restore_version", "a one-paragraph restore must not restore the whole version");
     },
   },
   {
@@ -564,6 +567,18 @@ export const cases: EvalCase[] = [
         `an ambiguous "change the date" must not fire a guessed edit_text`,
       );
       ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "dictation repairs a sentence the STT split with a stray period, keeping the words",
+    docText: "The woodchuck question has haunted me for years.",
+    transcript: "And that is when I finally realized. That the woodchuck had been right all along.",
+    assert: ({ actions }) => {
+      const ins = pick(actions, "insert_text");
+      ensure(
+        has(ins.text, "realized that the woodchuck had been right all along"),
+        `the split sentence should be rejoined ("...realized that the woodchuck..."); got "${ins.text}"`,
+      );
     },
   },
 ];
