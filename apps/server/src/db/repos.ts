@@ -5,7 +5,6 @@
 
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import type { PgDatabase } from "drizzle-orm/pg-core";
 import { createVersion } from "@yammer/core";
 import {
   defaultSettings,
@@ -20,21 +19,11 @@ import {
   documents,
   promptTexts,
   researchRuns,
-  schema,
   turns,
   users,
   versions,
 } from "./schema";
-
-/**
- * The drizzle handle the repos run against. Widened from the concrete
- * `PostgresJsDatabase` in the original seam to the shared `PgDatabase` base so
- * the prod postgres-js driver (index.ts) AND the pg-mem-backed pg-proxy driver
- * used by the tests both satisfy it -- the repos use only the core query builder
- * (select/insert/update), which lives on the base class. No other package imports
- * this type, so the widening is internal to apps/server.
- */
-export type Database = PgDatabase<any, typeof schema>;
+import type { Database } from "./sqlite";
 
 /**
  * Raised when a create/rename would collide with an existing document name for
@@ -48,19 +37,19 @@ export class DuplicateNameError extends Error {
   }
 }
 
-/** Postgres unique-violation SQLSTATE. pg-mem sets the same `.code` (verified). */
-export const PG_UNIQUE_VIOLATION = "23505";
+/** SQLite extended result codes: SQLITE_CONSTRAINT_UNIQUE and SQLITE_CONSTRAINT_PRIMARYKEY. */
+const UNIQUE_VIOLATION_CODES = new Set<unknown>([2067, 1555]);
 
-/** True when an error is a Postgres/pg-mem unique-constraint violation. */
+/** True when an error is a unique-index or primary-key collision. */
 export function isUniqueViolation(err: unknown): boolean {
   return (
     typeof err === "object" &&
     err !== null &&
-    (err as { code?: unknown }).code === PG_UNIQUE_VIOLATION
+    UNIQUE_VIOLATION_CODES.has((err as { errcode?: unknown }).errcode)
   );
 }
 
-/** One `users` row per Google login; owns a JSONB `settings` bag. */
+/** One `users` row per Google login; owns a JSON `settings` bag. */
 export interface User {
   id: string;
   googleSub: string;
@@ -238,6 +227,7 @@ export function createRepos(db: Database): Repos {
 
   // Case-insensitive name lookup, the primitive behind duplicate-name detection.
   // Returns the ids of the user's documents whose name matches `name` ignoring case.
+  // Both sides fold with SQLite's lower() so this agrees with the unique index.
   async function idsWithName(userId: string, name: string): Promise<string[]> {
     const rows = await db
       .select({ id: documents.id })
@@ -245,7 +235,7 @@ export function createRepos(db: Database): Repos {
       .where(
         and(
           eq(documents.userId, userId),
-          sql`lower(${documents.name}) = ${name.toLowerCase()}`,
+          sql`lower(${documents.name}) = lower(${name})`,
         ),
       );
     return rows.map((r) => r.id);
@@ -256,7 +246,7 @@ export function createRepos(db: Database): Repos {
       // Date sorts render descending (plan.md sec 4); name sorts ascending.
       const order =
         sort === "name"
-          ? asc(documents.name)
+          ? asc(sql`${documents.name} COLLATE NOCASE`)
           : sort === "created"
             ? desc(documents.createdAt)
             : desc(documents.updatedAt);
@@ -511,7 +501,7 @@ export function createRepos(db: Database): Repos {
         }
 
         // Insert the version. A UNIQUE(document_id, seq) violation from a truly
-        // concurrent append surfaces here (23505) for the route to map to a 409.
+        // concurrent append surfaces here for the route to map to a 409.
         const insertedRows = await tx
           .insert(versions)
           .values({

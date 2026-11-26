@@ -11,13 +11,11 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
 import { createLlmProviderForModel, createSearchProvider } from "@yammer/providers";
 import { buildApp } from "./app";
-import { applyMigrations, postgresMigrationDb, readMigrations } from "./db/migrate";
+import { applyMigrations, readMigrations } from "./db/migrate";
 import { createRepos } from "./db/repos";
-import { schema } from "./db/schema";
+import { drizzleOver, openSqlite } from "./db/sqlite";
 import { llmModel } from "./llm-model";
 import {
   createConcurrencyRegistry,
@@ -38,14 +36,13 @@ const port = Number(process.env.PORT ?? 3141);
 // apps/server/src/index.ts -> apps/web
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
 
-const sql = postgres(requireEnv("DATABASE_URL"));
-const migrated = await applyMigrations(postgresMigrationDb(sql), readMigrations());
+const sqlite = openSqlite(requireEnv("DATABASE_PATH"));
+const migrated = applyMigrations(sqlite, readMigrations());
 if (migrated.length > 0) {
   // eslint-disable-next-line no-console
   console.log(`Applied migrations: ${migrated.join(", ")}`);
 }
-const db = drizzle(sql, { schema });
-const repos = createRepos(db);
+const repos = createRepos(drizzleOver(sqlite));
 const openaiApiKey = requireEnv("OPENAI_API_KEY");
 const llm = createLlmProviderForModel(llmModel(), {
   openai: openaiApiKey,

@@ -310,7 +310,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       return c.json({ version: saved }, 201);
     } catch (err) {
       // A truly concurrent append that passed the seq === head+1 check above but
-      // lost the UNIQUE(document_id, seq) race raises 23505. Map it to the SAME
+      // lost the UNIQUE(document_id, seq) race raises a unique violation. Map it to the SAME
       // structured 409 the stale-seq path returns, not an opaque 500. Re-read the
       // head so expectedSeq reflects the winning append.
       if (isUniqueViolation(err)) {

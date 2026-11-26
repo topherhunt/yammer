@@ -60,14 +60,15 @@ describe("DocumentsRepo", () => {
     expect(fetched?.currentVersionId).toBe(doc.currentVersionId);
   });
 
-  it("lists documents sorted by name ascending and updated descending", async () => {
+  it("lists documents sorted by name ascending ignoring case, and updated descending", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const beta = await repos.documents.create(user.id, { name: "Beta" });
     await repos.documents.create(user.id, { name: "Alpha" });
+    await repos.documents.create(user.id, { name: "apple" });
 
     const byName = await repos.documents.list(user.id, "name");
-    expect(byName.map((d) => d.name)).toEqual(["Alpha", "Beta"]);
+    expect(byName.map((d) => d.name)).toEqual(["Alpha", "apple", "Beta"]);
 
     // Touch Beta so it becomes most-recently-updated.
     await repos.documents.rename(user.id, beta.id, "Beta2");
@@ -161,7 +162,7 @@ describe("VersionsRepo append advances the document head", () => {
     await repos.versions.append(user.id, first);
 
     // A different id reusing seq 1 (the concurrent-append race) must be rejected by
-    // the unique constraint, detectable as a 23505 for the route to map to 409.
+    // the unique constraint, detectable for the route to map to 409.
     const collision: Version = { ...first, id: "v-collision", fullText: "two" };
     let caught: unknown;
     try {

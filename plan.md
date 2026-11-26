@@ -34,7 +34,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
 | STT (transcription) | **`gpt-realtime-whisper`** ($0.017/min, streaming) over a backend WebSocket, behind an `SttProvider` interface | This is the transcription-only streaming model -- NOT the pricey speech-to-speech `gpt-realtime-2.1` ($32/$64 per 1M audio tokens). Cheaper non-streaming alternatives (`gpt-4o-transcribe` $0.006/min, `gpt-4o-mini-transcribe` $0.003/min) are drop-in behind the same interface if we ever trade latency for cost. iOS/WebKit make Web Speech unreliable, so cloud STT is the cross-device default. See §7. |
 | Wake word (restart-from-pause) | **Vosk (`vosk-browser`)** (WASM, on-device) | Fully open-source (Apache-2.0), **keyless, no registration**, runs 100% locally in-browser -- no audio leaves the device, no per-use cost, works on iOS/WebKit. ~40MB model (cached); more CPU than a purpose-built spotter but fine for a single pause-time phrase. Enables hands-free "resume listening" without a click. See §7. (Chosen over Picovoice Porcupine specifically to avoid a key/registration.) |
 | Web search (research) | DIY pipeline behind a `SearchProvider` interface; default **Tavily** (or Exa) | We control the search -> pick -> fetch -> **summarize-to-notebook** flow ourselves rather than using the model's hosted `web_search` tool, so raw pages never bloat context and it stays provider-neutral. See §8. |
-| Persistence | **PostgreSQL** + Drizzle ORM + migrations | Hosted, multi-user, multi-device sync. A new database on the existing VPS Postgres (see §15). Per-user isolation. Append-only version/event tables fit naturally. |
+| Persistence | **SQLite** (built-in `node:sqlite`) + Drizzle ORM + migrations applied at startup | Hosted, multi-user, multi-device sync: every device talks to the one Node process, so a single-file, single-writer database is ample for a handful of users. No database server to run, backups are `sqlite3 .backup` (never a raw copy of a live file), and tests run on real in-memory SQLite. Per-user isolation. Append-only version/event tables fit naturally. |
 | Auth | **Google OAuth** (Sign in with Google) via Auth.js/Lucia-style session | One `users` row per Google login; all documents/history scoped to `userId`. HTTP-only session cookies. |
 | Hosting | Self-hosted **Racknerd VPS** behind **Caddy** reverse proxy (see §15) | Node app + WS endpoint, Caddy routes by host and terminates TLS + proxies WebSockets. No Fly/Render. |
 | Tests | **Vitest** (unit/integration) + **Playwright** (E2E) + a small **live-API tier** with cost accounting (§10) | Vitest for the pure core and server handlers; Playwright for browser + voice-mocked flows; a tagged subset hits real APIs and tracks $ per run. |
@@ -72,7 +72,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
    └───────────────┬─────────────────────────────────────────────────┘
                    │
       ┌────────────┴───────────┐        ┌──────────────────────────────┐
-      │ PostgreSQL (users,     │        │ Claude Haiku 5.5 (dev + prod)│
+      │ SQLite (users,         │        │ Claude Haiku 5.5 (dev + prod)│
       │ documents, versions,   │        │ + OpenAI Realtime STT        │
       │ turns, settings)       │        │ (provider abstraction)       │
       └────────────────────────┘        └──────────────────────────────┘
@@ -93,7 +93,7 @@ Because this is pure, ~80% of behavior is unit-testable with no browser and no n
 
 ## 4. Domain & data model
 
-Multi-user, hosted, Postgres. Every row below except `User` is scoped to a `userId` and every query filters on it (per-user isolation is a hard invariant, enforced in the data layer and covered by tests).
+Multi-user, hosted, SQLite. Every row below except `User` is scoped to a `userId` and every query filters on it (per-user isolation is a hard invariant, enforced in the data layer and covered by tests).
 
 ### Entities
 
@@ -294,7 +294,7 @@ Designed so **as much as possible is unit-tested** (your explicit requirement), 
   - Context assembler: given an AppState, the emitted context payload is correct (visible range, open dialog, compacted history).
   - Schema validation: malformed LLM output rejected with clear errors.
   - LLM/STT providers tested against a **mock provider** with canned structured responses -- no real API calls, no spend.
-- **Integration (Vitest):** server handlers (`/api/turn`, `/api/research`, CRUD) against a real ephemeral Postgres (Testcontainers or a disposable test DB) and mock LLM.
+- **Integration (Vitest):** server handlers (`/api/turn`, `/api/research`, CRUD) against a real in-memory SQLite database (migrated exactly as at startup) and mock LLM.
 - **E2E (Playwright), mocked:** full flows with STT mocked (inject transcripts) and LLM mocked: "dictate a paragraph," "reword paragraph 3," "show edit history and restore version N," "load document by name," "scroll to top," "research X." Assert against rendered content and `qa-*` selectors (not user-visible copy). This is the default suite -- fast, free, runs on every change/CI.
 - **Live-API tier (`test:live`, real spend, opt-in):** a small curated subset that exercises the real STT + real LLM against Haiku, so we cover genuine model behavior (structured-output validity, edit accuracy, endpointing). Design so cost is controlled and *tracked every run*:
   - A **cost-accounting harness** wraps every provider call, sums `usage` (STT seconds x rate + tokens x per-model rate), and after the run prints a per-test and total-USD breakdown; the totals are appended to a `test-costs.jsonl` ledger so spend over time is visible.
@@ -332,7 +332,7 @@ Rationale:
 
 **All major decisions are now resolved -- nothing blocks the build.** For the record:
 
-- Hosted multi-user web app + Google auth + Postgres, multi-device sync (§4).
+- Hosted multi-user web app + Google auth + SQLite, multi-device sync (§4).
 - Keys available: OpenAI / Anthropic / OpenRouter.
 - Devices: desktop Chrome/Safari + iOS Chrome/Safari (mobile first-class).
 - Models: **Claude Haiku 5.5 in dev and prod**, no auto-failover for now; Sonnet 5.5 is the step up if needed (§11).
@@ -341,7 +341,7 @@ Rationale:
 - Correction: fading edit highlights, corrections-as-next-edit (§9).
 - Destructive actions: append-only history + spoken undo, no confirmation (§4).
 - Research: DIY pipeline, **Tavily**, summarize-to-notebook (§8).
-- Hosting: Racknerd VPS + Caddy + a new DB on the existing Postgres (§15).
+- Hosting: Racknerd VPS + Caddy + a SQLite file on the box (§15).
 - Testing: mocked default suite + opt-in live-API tier with per-run cost accounting and a hard budget cap (§10).
 
 **Residual small choices, all deferrable (none block Phases 0-3):** exact SFX sound design; the concrete Caddyfile/port mapping (settled at deploy time against your existing setup); whether to rename the repo directory from `yadda` to `yammer` (cosmetic). Longest-lived *risk* to keep watching is command-vs-dictation ambiguity (§14), which the golden eval set exists to catch.
@@ -352,7 +352,7 @@ Rationale:
 
 Each phase ends green (tests pass) and demoable.
 
-- **Phase 0 -- Scaffold.** pnpm monorepo, TS config, Vite React app, Hono server, Vitest + Playwright, Tailwind, Postgres+Drizzle+migrations, Google OAuth + session, CI script. Empty two-panel shell renders behind login.
+- **Phase 0 -- Scaffold.** pnpm monorepo, TS config, Vite React app, Hono server, Vitest + Playwright, Tailwind, Drizzle+migrations, Google OAuth + session, CI script. Empty two-panel shell renders behind login.
 - **Phase 1 -- Core domain (pure, no UI).** AppState types, Action types + Zod schema, edit engine, version/history model, action reducer, context assembler. Heavy unit tests. **This is where most of the value and most of the tests live.**
 - **Phase 2 -- LLM turn loop.** `LlmProvider` + OpenAI/GPT-5.6 adapter (Luna) + mock provider, system prompt, `/api/turn`, structured-output validation, `Turn` persistence + usage capture. Drive the reducer from a mocked model end to end in tests.
 - **Phase 3 -- Frontend wiring.** CodeMirror document panel, chat sidebar, dialogs (menu/help/load/history), Zustand store, theme (system/light/dark), apply actions to real UI. Full mouse/keyboard operability. Playwright flows with mocked STT+LLM.
@@ -384,7 +384,7 @@ Each phase ends green (tests pass) and demoable.
 
 Deployed to an existing **Racknerd VPS** (ultra-budget), alongside other apps, fronted by **Caddy** as the reverse proxy (host-based routing on a shared IP, automatic TLS). This app is just another Node process: the Hono server serves the built React assets and the API, including the WebSocket STT proxy -- Caddy proxies WebSockets transparently, so no special infra. **No Fly/Render/Vercel.**
 
-- **Database:** reuse the VPS's existing Postgres server; create a **new database** for this app with its own tables/migrations. No managed DB service.
+- **Database:** a SQLite file on the box (`DATABASE_PATH`), created and migrated by the server at startup. No database server, no managed DB service. Back it up with `sqlite3 .backup` or Litestream; a plain copy of the live file can be corrupt.
 - **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client) live in server-side env on the VPS, never in the browser bundle.
 - **Deploy:** a lightweight script (you'll share your existing pattern from the other apps when we get there). Deployment is explicitly **later** -- not part of the initial build. Design keeps it a plain `node`-runnable server so it drops onto the box with minimal ceremony.
 - **Process/ports:** app listens on a local port; Caddy maps the public hostname to it. (Details TBD against your existing Caddyfile.)
@@ -407,7 +407,7 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 - **VAD + indicators:** the pulse reacts to speech; silence triggers finalize (radial); optimistic-send cancels on resumed speech.
 - **SFX:** send beep + distinct mute/unmute tones are audible.
 - **Reconnect:** a dropped STT socket surfaces a visible error and auto-reconnects (hard to trigger deliberately -- kill the server mid-session).
-- **Real backend features:** research (Tavily), export `.md`/`.docx`, and the diagnostic-log download all work against the live server + Postgres.
+- **Real backend features:** research (Tavily), export `.md`/`.docx`, and the diagnostic-log download all work against the live server + database.
 - **Voice-restore:** "restore version 3" / "go back to the first version" resolve and restore; "read the earlier version, then put that paragraph back" works as a two-step.
 
 ### Follow-ups from the thirteenth browser test (insertion cursor + dictation behavior)
@@ -448,7 +448,7 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 ### Follow-ups from the seventh browser test (coalescing, greeting, SFX, single-device)
 
 - **Turn coalescing + working indicator -- BUILT.** Utterances now become chat bubbles immediately; the turn loop folds ALL pending ones into a single LLM request (a follow-up spoken while the model works joins the same turn, with full context, instead of firing a stale fragment). `workingAnchorId` marks the last message in the in-flight batch; the sidebar shows a spinner beside it, so the user sees what the model is on and what's still queued. Chose coalescing over aborting the in-flight request (user agreed): safe, no wasted spend, no mid-action abort. Tested (back-to-back utterances -> one turn, combined transcript, no double-counted history).
-- **Single-device reality confirmed.** One user, one device at a time (may switch devices between sessions). Cloud durability (Postgres snapshots) already satisfies this. The seq-conflict/reconcile path is a corruption guard, NOT multi-device conflict resolution -- it must never fire single-device. Reworded the misleading "another device" message; instrumented the 409 (`persist-conflict` -> debug log) to catch the spurious trigger next time.
+- **Single-device reality confirmed.** One user, one device at a time (may switch devices between sessions). Server-side durability (full-text snapshots in the database) already satisfies this. The seq-conflict/reconcile path is a corruption guard, NOT multi-device conflict resolution -- it must never fire single-device. Reworded the misleading "another device" message; instrumented the 409 (`persist-conflict` -> debug log) to catch the spurious trigger next time.
 - **Client errors now hit the debug log.** `surfaceError` mirrors every chat error (and persist conflicts) to `yammer-debug.log` via `/api/debug`, so the log is complete -- no copy-pasting the sidebar. (Confirmed: transcripts/actions/raw responses were already logged under YAMMER_TURN_DEBUG; the gap was client-side errors, now closed.)
 - **Session greeting -- ADDED.** A short, combinatorially-random AI intro (greeting + invitation + rotating tip) seeds a fresh session (`util/greeting.ts`).
 - **SFX -- retuned.** Mute/unmute doubled in volume (deliberate state changes); send softened; new soft "receive" chirp when the AI responds with an action/message.

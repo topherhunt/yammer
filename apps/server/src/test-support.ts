@@ -1,17 +1,8 @@
-// Shared test scaffolding: an in-memory Postgres (pg-mem) wired to drizzle via the
-// pg-proxy driver, plus interface-compatible fake providers and a session-cookie
-// helper. No Docker, no real DB, no network, no spend.
-//
-// Why pg-proxy rather than pg-mem's node-pg / postgres-js adapters: this pg-mem
-// build rejects `rowMode: 'array'` (which both of those drizzle drivers require)
-// and cannot load the `pg-server`/`postgres.default` interop those adapters need.
-// pg-proxy lets us drive the raw pg-mem query engine directly: we substitute the
-// $-params ourselves and reshape pg-mem's object rows into the positional arrays
-// drizzle expects (using the field order pg-mem reports for each SELECT).
+// Shared test scaffolding: an in-memory SQLite database built exactly as the server
+// builds its file database, plus interface-compatible fake providers and a
+// session-cookie helper. No network, no spend.
 
 import { randomUUID } from "node:crypto";
-import { newDb } from "pg-mem";
-import { drizzle } from "drizzle-orm/pg-proxy";
 import type {
   LlmProvider,
   LlmRequest,
@@ -20,24 +11,12 @@ import type {
   SearchResult,
 } from "@yammer/shared";
 import { zeroUsage } from "@yammer/shared";
-import { schema } from "./db/schema";
-import { createRepos, type Database, type Repos } from "./db/repos";
-import { readMigrations } from "./db/migrate";
+import { createRepos, type Repos } from "./db/repos";
+import { applyMigrations, readMigrations } from "./db/migrate";
+import { drizzleOver, openSqlite, type Database } from "./db/sqlite";
 import { signSession, SESSION_COOKIE } from "./auth/session";
 
-// Every migration, in the order the startup runner applies them.
-const MIGRATION_SQL = readMigrations().map((m) => m.sql);
-
-/** Render a drizzle-supplied parameter as a SQL literal for pg-mem. drizzle only
- * ever passes primitives (jsonb is pre-serialized to a JSON string), so quoting
- * strings (doubling single quotes) and passing numbers/booleans/null raw is safe. */
-function toLiteral(v: unknown): string {
-  if (v === null || v === undefined) return "NULL";
-  if (typeof v === "number") return String(v);
-  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-  const s = typeof v === "string" ? v : JSON.stringify(v);
-  return `'${s.replace(/'/g, "''")}'`;
-}
+const MIGRATIONS = readMigrations();
 
 export interface TestContext {
   db: Database;
@@ -46,57 +25,28 @@ export interface TestContext {
 
 export interface CreateTestDbOptions {
   /**
-   * Optional fault injector for atomicity tests: return true for the substituted
-   * SQL of a statement that should throw instead of executing. Lets a test fail the
-   * SECOND write of a transactional pair and assert the FIRST rolled back too.
+   * Optional fault injector for atomicity tests: return true for the SQL (with `?`
+   * placeholders) of a statement that should throw instead of executing. Lets a
+   * test fail the SECOND write of a transactional pair and assert the FIRST rolled
+   * back too.
    */
   failOn?: (sql: string) => boolean;
 }
 
 export function createTestDb(opts: CreateTestDbOptions = {}): TestContext {
-  const mem = newDb();
-  for (const sql of MIGRATION_SQL) mem.public.none(sql);
-
-  const db: Database = drizzle(
-    async (sqlText, params) => {
-      const substituted = sqlText.replace(/\$(\d+)/g, (_m, d: string) =>
-        toLiteral(params[Number(d) - 1]),
-      );
-      if (opts.failOn?.(substituted)) {
-        throw new Error(`injected write fault for: ${substituted}`);
-      }
-      const res = mem.public.query(substituted) as {
-        rows: Record<string, unknown>[];
-        fields?: { name: string }[];
-      };
-      const fields = (res.fields ?? []).map((f) => f.name);
-      const rows = res.rows.map((row) => fields.map((f) => row[f]));
-      return { rows };
-    },
-    { schema },
-  );
-
-  // The pg-proxy driver has no connection to BEGIN on, so its db.transaction()
-  // throws -- but the repos rely on it for write atomicity. Back it with pg-mem's
-  // snapshot/restore: take a backup before the callback and, on any throw, restore
-  // it, giving the tests genuine all-or-nothing rollback. The repos never nest
-  // transactions, so a single-level backup/restore is sufficient. The callback
-  // receives `db` itself as the "tx" (same drizzle instance -> same pg-mem engine),
-  // which is why repo queries run against the same in-memory state.
-  (db as unknown as { transaction: TransactionFn }).transaction = async (cb) => {
-    const backup = mem.backup();
-    try {
-      return await cb(db);
-    } catch (err) {
-      backup.restore();
-      throw err;
-    }
-  };
-
+  const sqlite = openSqlite(":memory:");
+  applyMigrations(sqlite, MIGRATIONS);
+  const { failOn } = opts;
+  if (failOn) {
+    const prepare = sqlite.prepare.bind(sqlite);
+    sqlite.prepare = (text: string) => {
+      if (failOn(text)) throw new Error(`injected write fault for: ${text}`);
+      return prepare(text);
+    };
+  }
+  const db = drizzleOver(sqlite);
   return { db, repos: createRepos(db) };
 }
-
-type TransactionFn = <T>(cb: (tx: Database) => Promise<T>) => Promise<T>;
 
 /** Insert a user directly and return it. Each call gets a distinct googleSub. */
 export async function seedUser(

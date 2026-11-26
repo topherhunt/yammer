@@ -16,13 +16,13 @@ You speak -> speech becomes text -> the text plus rich situational context goes 
 
 ## Stack
 
-TypeScript pnpm monorepo. React + Vite + CodeMirror 6 + Zustand + Tailwind (web), Hono + Drizzle + PostgreSQL (server), Google OAuth. LLM via Anthropic Claude Haiku 5.5, speech-to-text via OpenAI `gpt-realtime-whisper`, web search via Tavily, wake word via [Vosk](https://alphacephei.com/vosk/) running in the browser.
+TypeScript pnpm monorepo. React + Vite + CodeMirror 6 + Zustand + Tailwind (web), Hono + Drizzle + SQLite (server), Google OAuth. LLM via Anthropic Claude Haiku 5.5, speech-to-text via OpenAI `gpt-realtime-whisper`, web search via Tavily, wake word via [Vosk](https://alphacephei.com/vosk/) running in the browser.
 
 ```
 packages/shared     the contract: Action/AppState types, Zod schemas, provider interfaces
 packages/core       pure domain: edit engine, reducer, history, context assembler
 packages/providers  Anthropic + OpenAI + Tavily adapters
-apps/server         Hono API, STT WebSocket proxy, Postgres/Drizzle, auth, live-eval harness
+apps/server         Hono API, STT WebSocket proxy, SQLite/Drizzle, auth, live-eval harness
 apps/web            React UI, CodeMirror editor, voice pipeline, chat sidebar
 ```
 
@@ -30,8 +30,7 @@ apps/web            React UI, CodeMirror editor, voice pipeline, chat sidebar
 
 ### Prerequisites
 
-- Node 20+ and pnpm 8
-- PostgreSQL
+- Node 22.16+ (for the built-in `node:sqlite`) and pnpm 8
 - API keys for Anthropic, OpenAI and Tavily
 - A Google OAuth client (web application type)
 
@@ -40,13 +39,9 @@ apps/web            React UI, CodeMirror editor, voice pipeline, chat sidebar
 ```sh
 pnpm install
 
-# Database
-createdb yammer_dev
-createdb yammer_test
-# Migrations (apps/server/drizzle/*.sql) apply automatically when the server starts.
-
-# Environment: fill in DATABASE_URL, ANTHROPIC_API_KEY, OPENAI_API_KEY, TAVILY_API_KEY,
-# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET
+# Environment: fill in ANTHROPIC_API_KEY, OPENAI_API_KEY, TAVILY_API_KEY,
+# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET. DATABASE_PATH names the
+# SQLite file, which the server creates and migrates on startup.
 cp apps/server/.env.example apps/server/.env
 
 # Vosk wake-word model (~40 MB, gitignored)

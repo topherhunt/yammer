@@ -8,6 +8,7 @@ coverage/
 !.env.example
 .DS_Store
 test-costs.jsonl
+apps/server/data/
 yammer-debug.log
 *.ignore.*
 

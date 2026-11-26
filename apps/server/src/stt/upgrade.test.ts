@@ -55,7 +55,7 @@ function deps(repos: Repos): Parameters<typeof attachSttUpgrade>[1] {
 describe("attachSttUpgrade -- authentication rejection", () => {
   it("destroys the raw socket (no FD leak) and never rethrows when the DB lookup throws", async () => {
     // A validly-signed cookie so authentication gets PAST verifySession to the DB
-    // lookup -- which then throws, simulating a transient Postgres outage.
+    // lookup -- which then throws, simulating a transient database failure.
     const uid = "user-42";
     const findById = vi.fn(async () => {
       throw new Error("db connection reset");

@@ -25,12 +25,12 @@ This is a real tool for a real person. Reliability and low friction matter more 
 
 ### Locked decisions (see plan.md for rationale)
 
-- **Stack:** TypeScript everywhere. pnpm monorepo. React + Vite frontend, CodeMirror 6 editor, Zustand, Tailwind. Hono backend on Node. PostgreSQL + Drizzle. Google OAuth.
+- **Stack:** TypeScript everywhere. pnpm monorepo. React + Vite frontend, CodeMirror 6 editor, Zustand, Tailwind. Hono backend on Node. SQLite (built-in `node:sqlite`, one file) + Drizzle; migrations apply at server startup. Google OAuth.
 - **LLM:** Claude **Haiku 5.5** (`claude-haiku-5-5`) in dev and prod, via the Anthropic Messages API called with raw `fetch` (no SDK) behind `LlmProvider`. The envelope comes back as one forced tool call, not free-form tool use. It beat GPT-5.6 Luna on the live eval (plan.md §11); the OpenAI adapter remains selectable via `LLM_MODEL`.
 - **STT:** `gpt-realtime-whisper` (streaming transcription, $0.017/min) over a backend WebSocket proxy. NOT the speech-to-speech `gpt-realtime-2.1`. Web Speech is a desktop-Chrome-only fallback.
 - **Voice UX:** tap-to-start gate; three states (listening / paused / muted). Pause keeps a local **Vosk** (`vosk-browser`) wake-word spotter alive -- open-source (Apache-2.0), keyless, 100% on-device; **"Yammer, wake up"** resumes hands-free. Stop is AI-interpreted from any *explicit* phrasing (bare "stop" must not pause). SFX on send and mute/unmute. Pause on tab-background, resume on foreground.
 - **Research:** DIY pipeline (search -> LLM picks pages -> fetch -> summarize-to-notebook), default provider **Tavily**. Only the digested summary enters context, never raw pages. Never invoked unprompted.
-- **Hosting:** self-hosted Racknerd VPS behind Caddy, new DB on the existing Postgres. Deployment is deferred; keep the server plain-`node`-runnable.
+- **Hosting:** self-hosted Racknerd VPS behind Caddy, SQLite file on the box. Deployment is deferred; keep the server plain-`node`-runnable.
 - **Features to remember:** per-document spend meter (STT + inference $) at the bottom of the chat sidebar; downloadable diagnostic log (transcripts -> raw LLM responses -> actions + full edit history); recency-fading yellow edit highlights so corrections are just the next edit.
 
 ## Code style
@@ -87,7 +87,7 @@ Central helper: `apps/server/src/debug.ts` (`debugLog(category, data)`).
 - **Creation is client-authoritative, like every edit.** `new_document` builds the doc + its seq-0 `create` version in-state; that version persists through the normal queue and the server auto-creates the row from it (`documentName` rides along). Do NOT add a separate server-authoritative "mint a document" round-trip.
 - **STT interim arrives as incremental deltas** -- accumulate them (server bridge) before showing; don't render each fragment as the whole transcript.
 - **VAD end-of-speech is `redemptionMs` in `vad.ts`** (`VITE_VAD_REDEMPTION_MS`). Too low cuts people off mid-sentence; keep it generous (currently 2000ms).
-- **One user, one device at a time** (he may switch devices between sessions, never simultaneously). All content lives in Postgres (durable, loadable anywhere) -- that requirement is real. The seq-conflict / "reloaded from the server" machinery is a lightweight CORRUPTION GUARD, not multi-device conflict resolution; on a single device it should NEVER fire. If it does, it's a client/server seq-sync bug -- do not "support simultaneous devices," fix the desync.
+- **One user, one device at a time** (he may switch devices between sessions, never simultaneously). All content lives in the server's database (durable, loadable anywhere) -- that requirement is real. The seq-conflict / "reloaded from the server" machinery is a lightweight CORRUPTION GUARD, not multi-device conflict resolution; on a single device it should NEVER fire. If it does, it's a client/server seq-sync bug -- do not "support simultaneous devices," fix the desync.
 - **Turns coalesce, and never overlap.** Utterances become chat bubbles immediately; the loop folds all pending ones into ONE LLM turn (so a follow-up spoken mid-turn joins the same request). `workingAnchorId` marks the last message in the in-flight turn (spinner). Don't reintroduce per-utterance turns that could fire on stale state.
 
 ## Collaboration
@@ -101,7 +101,7 @@ Central helper: `apps/server/src/debug.ts` (`debugLog(category, data)`).
 ```
 packages/shared   # the contract: Action/AppState types, Zod schemas, provider interfaces (no deps but zod)
 packages/core     # pure domain: edit engine, reducer, history, context assembler (+ unit tests)
-apps/server       # Hono API, WS STT proxy, Postgres/Drizzle, auth, LLM/search adapters   (fan-out)
+apps/server       # Hono API, WS STT proxy, SQLite/Drizzle, auth, LLM/search adapters   (fan-out)
 apps/web          # React/Vite UI, CodeMirror, voice pipeline, chat sidebar               (fan-out)
 ```
 
