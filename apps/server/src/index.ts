@@ -4,7 +4,8 @@
 //   everything else      -> the web client: Vite in middleware mode (dev, with
 //                           HMR) or the built static bundle (prod).
 // Same origin => no proxy, no VITE_API_BASE, and the Google OAuth redirect_uri
-// is simply this server's origin. Fails loudly if a required env var is missing.
+// is simply this server's origin. Fails loudly if a required env var is missing
+// or a database migration cannot be applied.
 
 import http from "node:http";
 import path from "node:path";
@@ -14,6 +15,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { createLlmProviderForModel, createSearchProvider } from "@yammer/providers";
 import { buildApp } from "./app";
+import { applyMigrations, postgresMigrationDb, readMigrations } from "./db/migrate";
 import { createRepos } from "./db/repos";
 import { schema } from "./db/schema";
 import { llmModel } from "./llm-model";
@@ -37,6 +39,11 @@ const port = Number(process.env.PORT ?? 3141);
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
 
 const sql = postgres(requireEnv("DATABASE_URL"));
+const migrated = await applyMigrations(postgresMigrationDb(sql), readMigrations());
+if (migrated.length > 0) {
+  // eslint-disable-next-line no-console
+  console.log(`Applied migrations: ${migrated.join(", ")}`);
+}
 const db = drizzle(sql, { schema });
 const repos = createRepos(db);
 const openaiApiKey = requireEnv("OPENAI_API_KEY");

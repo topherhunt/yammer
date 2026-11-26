@@ -1,5 +1,5 @@
 -- Initial schema for the Yammer app database (plan.md sec 4).
--- Applied in prod via drizzle-kit; loaded verbatim into pg-mem by the test harness
+-- Applied at server startup by src/db/migrate.ts; loaded verbatim into pg-mem by the test harness
 -- (apps/server/src/test-support.ts), so this file is the single source of truth
 -- for the table shapes both paths run against.
 
