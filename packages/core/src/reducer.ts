@@ -544,7 +544,7 @@ export function applyAction(
             : "document"
           : action.target;
       return {
-        state,
+        state: { ...state, activePanel: target },
         effects: [
           {
             type: "scroll_to",

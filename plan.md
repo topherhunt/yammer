@@ -276,7 +276,7 @@ For a single user, Tavily's or Exa's free tier means research costs **$0/mo** un
 
 ## 9. Frontend architecture
 
-- **Layout**: two panels -- chat sidebar left, document right (desktop); single panel with voice toggle on mobile (iOS-first responsive). On the mobile document panel, a bottom toast shows each AI reply in full (held for a length-scaled time, self-scrolling if long), errors until the user next speaks, and a "Heard: ... / Working..." status line.
+- **Layout**: two panels -- chat sidebar left, document right (desktop); single panel with voice toggle on mobile (iOS-first responsive). On the mobile document panel, a bottom toast types out the AI's replies since the user last spoke at a brisk reading speed (~350 wpm) into an 8-line ticker that glides up as lines fill and leaves 2s after typing ends; it shows errors at once and keeps them until the user next speaks, and a "Heard: ... / Working..." status line, beside a small floating copy of the sidebar's mic button in the bottom-right corner.
 - **Components**: `AppShell`, `ChatSidebar` (message list + thinking status + `ListeningIndicator` + `SpendMeter` gray total at the bottom), `DocumentPanel` (CodeMirror), `Dialog` host for `menu | help | load | history`, and a "Download diagnostic log" affordance in the menu (also voice-triggerable).
 - **Store (Zustand)** holds `AppState`; UI is a pure function of it. Actions from the reducer drive both editor transactions and dialog state.
 - **Chat log** shows every edit and restore attributed to `user` or `ai`, plus AI chat messages and thinking statuses.
@@ -409,7 +409,7 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 - **iOS Safari (stated target):** `AudioContext` resumes inside the tap gesture -- capture is not silent and the first SFX plays.
 - **VAD + indicators:** the pulse reacts to speech; silence triggers finalize (radial); optimistic-send cancels on resumed speech.
 - **SFX:** send beep + distinct mute/unmute tones are audible.
-- **Reconnect:** a dropped STT socket surfaces a visible error and auto-reconnects (hard to trigger deliberately -- kill the server mid-session).
+- **Reconnect:** a dropped STT socket surfaces a visible error and auto-reconnects (hard to trigger deliberately -- kill the server mid-session). The server's routine closes (30s without speech, the 10-minute session cap) are silent: the client reconnects when speech next starts, holding its leading edge in the prebuffer.
 - **Real backend features:** research (Tavily), export `.md`/`.docx`, and the diagnostic-log download all work against the live server + database.
 - **Voice-restore:** "restore version 3" / "go back to the first version" resolve and restore; "read the earlier version, then put that paragraph back" works as a two-step.
 

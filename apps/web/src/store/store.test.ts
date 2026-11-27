@@ -801,7 +801,7 @@ describe("scoped 409 conflict (other documents' edits survive)", () => {
 describe("voice-error channel + capture-start gating", () => {
   it("pushVoiceError surfaces a voice failure into the chat error log", () => {
     const { store } = makeStore();
-    store.getState().pushVoiceError("STT connection lost -- reconnecting…");
+    store.getState().pushVoiceError("Lost the connection for a moment -- reconnecting…");
     expect(store.getState().app.chat.at(-1)).toMatchObject({
       kind: "error",
       message: expect.stringMatching(/reconnect/i),

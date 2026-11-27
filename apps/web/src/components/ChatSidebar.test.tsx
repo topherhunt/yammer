@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import type { ChatEntry } from "@yammer/shared";
 import { ChatSidebar } from "./ChatSidebar";
 import { renderWithStore } from "../test/render";
@@ -71,5 +71,66 @@ describe("ChatSidebar", () => {
     expect(container.querySelector(".qa-spend-tokens")?.textContent).toBe("450 tokens");
     // And the digested note is rendered as a research entry.
     expect(container.querySelector(".qa-chat-research")?.textContent).toContain("Findings.");
+  });
+});
+
+describe("ChatSidebar scrolling", () => {
+  // jsdom has no layout: give the list a 400px viewport over `content` px of
+  // messages, with scrollTop clamped the way a browser clamps it.
+  function setup(initial: { chat: ChatEntry[]; activePanel?: "chat" | "document" }) {
+    const harness = renderWithStore(<ChatSidebar />, { initial });
+    const list = harness.container.querySelector<HTMLElement>(".qa-chat-list")!;
+    const box = { content: 1000, top: 0 };
+    Object.defineProperties(list, {
+      clientHeight: { get: () => 400 },
+      scrollHeight: { get: () => box.content },
+      scrollTop: {
+        get: () => box.top,
+        set: (v: number) => (box.top = Math.min(Math.max(v, 0), box.content - 400)),
+      },
+    });
+    const readerScrollsTo = (top: number) => {
+      list.scrollTop = top;
+      fireEvent.scroll(list);
+    };
+    const addReply = (id: string, extraHeight: number) =>
+      act(() => {
+        box.content += extraHeight;
+        harness.store.setState((s) => ({
+          app: { ...s.app, chat: [...s.app.chat, { kind: "ai_message", id, at: "t", text: "A long reply." }] },
+        }));
+      });
+    return { ...harness, list, readerScrollsTo, addReply };
+  }
+
+  it("follows a reply taller than the follow margin when the reader was at the bottom", () => {
+    const { list, readerScrollsTo, addReply } = setup({ chat, activePanel: "chat" });
+    readerScrollsTo(600);
+    addReply("5", 700);
+    expect(list.scrollTop).toBe(1300);
+  });
+
+  it("leaves the reader where they are when they had scrolled up", () => {
+    const { list, readerScrollsTo, addReply } = setup({ chat, activePanel: "chat" });
+    readerScrollsTo(100);
+    addReply("5", 700);
+    expect(list.scrollTop).toBe(100);
+  });
+
+  it("pins to the newest message when the chat panel is shown", () => {
+    const { list, store } = setup({ chat, activePanel: "document" });
+    act(() => store.getState().dispatch({ type: "set_panel", panel: "chat" }));
+    expect(list.scrollTop).toBe(600);
+  });
+
+  it("scrolls the chat by voice: up a page from the newest message, then back to the end", () => {
+    const { list, store, readerScrollsTo } = setup({ chat, activePanel: "document" });
+    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "up", amount: "page" }, "ai"));
+    expect(store.getState().app.activePanel).toBe("chat");
+    expect(list.scrollTop).toBe(240); // 600 - 0.9 * 400
+
+    readerScrollsTo(0);
+    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "down", amount: "end" }, "ai"));
+    expect(list.scrollTop).toBe(600);
   });
 });

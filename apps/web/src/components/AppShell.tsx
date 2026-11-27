@@ -3,6 +3,7 @@ import { useAppStore, useStoreApi } from "../store/context";
 import { useTheme } from "../theme/useTheme";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentPanel } from "./DocumentPanel";
+import { MicButton } from "./MicButton";
 import { DialogHost } from "./DialogHost";
 import { TapToStartGate } from "./TapToStartGate";
 import { VoiceToast } from "./VoiceToast";
@@ -84,6 +85,12 @@ export function AppShell() {
       </div>
 
       <VoiceToast />
+      {/* On a phone's document panel the sidebar's mic is hidden: float a small one. */}
+      {!showChat && (
+        <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-[60] md:hidden">
+          <MicButton className="qa-floating-mic h-8 w-8 text-xs shadow-lg" />
+        </div>
+      )}
       <DialogHost />
       <TapToStartGate />
     </div>

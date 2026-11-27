@@ -188,7 +188,7 @@ describe("transcripts", () => {
     h.socket.open();
     h.socket.server({ type: "error", message: "upstream boom" });
     h.socket.server({ type: "closed", reason: "byte_budget" });
-    expect(h.errors).toEqual(["upstream boom", "STT session closed: byte_budget"]);
+    expect(h.errors).toEqual(["upstream boom", "This listening session used up its audio allowance."]);
   });
 });
 
@@ -297,6 +297,86 @@ describe("unexpected drop -> reconnect (headline)", () => {
 
     // 1 initial + 2 reconnects = 3 sockets; the 3rd drop does not open a 4th.
     expect(h.socketsCreated).toBe(3);
-    expect(h.errors.at(-1)).toMatch(/could not be restored/i);
+    expect(h.errors.at(-1)).toMatch(/couldn't get it back/i);
+  });
+
+  it("ignores a late close from a socket it already replaced", async () => {
+    const h = makeClient();
+    h.client.start();
+    h.socket.open();
+    h.socket.server({ type: "ready" });
+    const old = h.socket;
+    old.close();
+    await flush();
+    expect(h.socketsCreated).toBe(2);
+    const errorsBefore = h.errors.length;
+
+    old.close(); // a stale event from the replaced socket
+    await flush();
+    expect(h.socketsCreated).toBe(2);
+    expect(h.errors).toHaveLength(errorsBefore);
+  });
+});
+
+describe("routine recycle (the server's idle timeout or max duration)", () => {
+  function recycled(reason: "idle_timeout" | "max_duration", speaking: boolean) {
+    const h = makeClient();
+    h.client.start();
+    h.socket.open();
+    h.socket.server({ type: "ready" });
+    if (speaking) h.vad.emitSpeechStart();
+    h.socket.server({ type: "closed", reason });
+    h.socket.close();
+    return h;
+  }
+
+  it("goes quiet after an idle timeout: no error, and no new socket until the user speaks", async () => {
+    const h = recycled("idle_timeout", false);
+    await flush();
+    expect(h.errors).toEqual([]);
+    expect(h.socketsCreated).toBe(1);
+    expect(h.mic.running).toBe(true);
+  });
+
+  it("reconnects when speech starts and commits an utterance that ended before the socket was ready", async () => {
+    const h = recycled("idle_timeout", false);
+    h.vad.emitSpeechStart();
+    expect(h.socketsCreated).toBe(2);
+    h.mic.emitFrame(new Int16Array(2000)); // held in the prebuffer
+    h.vad.emitSpeechEnd();
+
+    h.socket.open();
+    h.socket.server({ type: "ready" });
+    expect(h.socket.sentBinary).toHaveLength(1);
+    expect(h.socket.sentControl).toEqual([
+      { type: "start", sampleRate: 16000, latency: "low" },
+      { type: "commit" },
+    ]);
+    expect(h.errors).toEqual([]);
+  });
+
+  it("on waking, streams a second of pre-roll plus all speech from the handshake, not the dormant silence", () => {
+    const h = recycled("idle_timeout", false); // FakeMicCapture: 16 kHz
+    for (let i = 0; i < 30; i++) h.mic.emitFrame(new Int16Array(1000)); // ~1.9s of buffered quiet
+    h.vad.emitSpeechStart();
+    for (let i = 0; i < 3; i++) h.mic.emitFrame(new Int16Array(1000)); // spoken while connecting
+    h.socket.open();
+    h.socket.server({ type: "ready" });
+    expect(h.socket.sentBinary).toHaveLength(16 + 3);
+  });
+
+  it("reconnects at once when the session hits its max duration mid-speech", async () => {
+    const h = recycled("max_duration", true);
+    expect(h.socketsCreated).toBe(2);
+    await flush();
+    expect(h.errors).toEqual([]);
+  });
+
+  it("stays stopped when stop() follows a recycle", async () => {
+    const h = recycled("idle_timeout", false);
+    h.client.stop();
+    h.vad.emitSpeechStart();
+    await flush();
+    expect(h.socketsCreated).toBe(1);
   });
 });

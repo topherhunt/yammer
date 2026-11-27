@@ -384,6 +384,18 @@ describe("scroll", () => {
       { type: "scroll_to", target: "chat", direction: "down", amount: "page" },
     ]);
   });
+
+  it("shows the panel it scrolls, so a phone on the document panel switches to the chat", () => {
+    const { state, effects } = applyAction(
+      docState("x", { activePanel: "document" }),
+      { type: "scroll", target: "chat", direction: "down", amount: "end" },
+      makeCtx("ai"),
+    );
+    expect(state.activePanel).toBe("chat");
+    expect(effects).toEqual([
+      { type: "scroll_to", target: "chat", direction: "down", amount: "end" },
+    ]);
+  });
 });
 
 describe("research", () => {

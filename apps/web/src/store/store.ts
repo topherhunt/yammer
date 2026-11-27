@@ -61,7 +61,7 @@ const delay = (ms: number): Promise<void> =>
 export interface ScrollCommand {
   target: "document" | "chat";
   direction: "up" | "down";
-  amount: "line" | "page";
+  amount: "line" | "page" | "end";
   nonce: number;
 }
 

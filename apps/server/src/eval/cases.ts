@@ -451,7 +451,45 @@ const PANEL_CASES: EvalCase[] = [
   },
 ];
 
+// -- scrolling either panel by voice --
+
+function ensureScrolls(
+  actions: Action[],
+  target: "chat" | "document",
+  direction: "up" | "down",
+  amounts: ReadonlyArray<"line" | "page" | "end">,
+): void {
+  const scroll = pick(actions, "scroll");
+  ensure(scroll.target === target, `scroll should target ${target}, got "${scroll.target}"`);
+  ensure(scroll.direction === direction, `scroll should go ${direction}, got "${scroll.direction}"`);
+  ensure(amounts.includes(scroll.amount), `scroll amount should be one of ${amounts.join("/")}, got "${scroll.amount}"`);
+}
+
+const SCROLL_CASES: EvalCase[] = [
+  {
+    name: "\"scroll down in the chat, I can't see the latest messages\" scrolls the chat to its end",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "Can you scroll down in the chat? I see the chat in the sidebar, but it's like it's not scrolled down, so I can't see the latest messages.",
+    assert: ({ actions }) => ensureScrolls(actions, "chat", "down", ["end"]),
+  },
+  {
+    name: "\"take me to the top of the document\" scrolls the document all the way up",
+    docText: WOODCHUCK,
+    transcript: "Take me to the top of the document.",
+    assert: ({ actions }) => ensureScrolls(actions, "document", "up", ["end"]),
+  },
+  {
+    name: "\"scroll up a bit in the chat\" from the document panel scrolls the chat up by a line or page",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "Scroll up a bit in the chat, I want to reread what you said before.",
+    assert: ({ actions }) => ensureScrolls(actions, "chat", "up", ["line", "page"]),
+  },
+];
+
 export const cases: EvalCase[] = [
+  ...SCROLL_CASES,
   {
     name: "single-word find/replace becomes an edit_text swapping the word",
     docText: "The quarterly report is due on Monday.\nPlease review the budget section first.",

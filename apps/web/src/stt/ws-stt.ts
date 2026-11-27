@@ -1,6 +1,7 @@
 import type { SttProvider } from "@yammer/shared";
 import type {
   SttClientMessage,
+  SttCloseReason,
   SttLatency,
   SttServerMessage,
 } from "@yammer/shared";
@@ -29,6 +30,14 @@ export interface WebSocketLike {
 }
 
 export const WS_OPEN = 1;
+
+/** What a non-routine server close tells the user (a reconnect notice follows). */
+const CLOSE_MESSAGES: Record<Exclude<SttCloseReason, "idle_timeout" | "max_duration">, string> = {
+  done: "Speech recognition ended the session.",
+  byte_budget: "This listening session used up its audio allowance.",
+  unauthenticated: "Speech recognition couldn't confirm you're signed in. Reloading the page should fix it.",
+  server_error: "Speech recognition hit a problem on the server.",
+};
 
 export interface WsSttOptions {
   socketFactory: () => WebSocketLike;
@@ -83,11 +92,20 @@ export class WsSttClient implements SttProvider {
   private readonly maxReconnectAttempts: number;
   private readonly reconnectDelayMs: (attempt: number) => number;
   private reconnectAttempts = 0;
-  private reconnectScheduled = false;
   private reconnectHandle: ReturnType<typeof setTimeout> | null = null;
+  /** The server announced a routine close (a silent stretch hit its idle timeout,
+   * or the session hit its max duration): the coming socket close is not a drop. */
+  private recycled = false;
+  /** Recycled and waiting: the next speech start reconnects, and its leading edge
+   * waits in the prebuffer meanwhile. */
+  private dormant = false;
+  /** Speech ended before the (re)connection was ready: commit once it is. */
+  private commitWhenReady = false;
 
   constructor(private readonly opts: WsSttOptions) {
-    this.maxPrebufferFrames = opts.maxPrebufferFrames ?? 200;
+    // ~4s of 128-sample worklet frames at 24 kHz: enough to cover a reconnect's
+    // upstream handshake without clipping the speech that triggered it.
+    this.maxPrebufferFrames = opts.maxPrebufferFrames ?? 800;
     this.maxReconnectAttempts = opts.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs =
       opts.reconnectDelayMs ?? ((attempt) => Math.min(8000, 250 * 2 ** attempt));
@@ -95,6 +113,11 @@ export class WsSttClient implements SttProvider {
     opts.vad.onSpeechStart(() => {
       this.speaking = true;
       this.emitVad(true);
+      if (this.dormant) {
+        this.dormant = false;
+        this.keepPreRoll();
+        this.openSocket();
+      }
     });
     opts.vad.onSpeechEnd(() => {
       this.speaking = false;
@@ -120,7 +143,9 @@ export class WsSttClient implements SttProvider {
     this.suppressNextFinal = false;
     this.prebuffer = [];
     this.reconnectAttempts = 0;
-    this.reconnectScheduled = false;
+    this.recycled = false;
+    this.dormant = false;
+    this.commitWhenReady = false;
 
     this.openSocket();
 
@@ -152,40 +177,50 @@ export class WsSttClient implements SttProvider {
       };
       socket.send(JSON.stringify(start));
     };
-    socket.onmessage = (ev) => this.onServerMessage(ev.data);
-    // An unexpected error or close must surface AND reconnect (both funnel to
-    // handleDrop, which de-dupes so a paired error+close schedules one reconnect).
-    socket.onerror = () => this.handleDrop();
+    // Events from a socket we already replaced or dropped are stale: ignore them.
+    socket.onmessage = (ev) => {
+      if (this.socket === socket) this.onServerMessage(ev.data);
+    };
+    // An error or close funnels to handleDrop once: the first nulls this.socket,
+    // which makes its pair stale.
+    socket.onerror = () => {
+      if (this.socket === socket) this.handleDrop();
+    };
     socket.onclose = () => {
-      this.socket = null;
-      this.ready = false;
-      this.handleDrop();
+      if (this.socket === socket) this.handleDrop();
     };
   }
 
-  /** An UNEXPECTED socket drop (error/close not initiated by stop()): surface it
-   * and schedule a bounded, backed-off reconnect. When retries are exhausted,
-   * surface a clear persistent error and give up. */
+  /** The socket closed without stop(). A routine recycle goes dormant quietly (or
+   * reconnects at once if speech is underway); anything else is a real drop:
+   * surface it and schedule a bounded, backed-off reconnect, then give up with a
+   * persistent error once retries are exhausted. */
   private handleDrop(): void {
-    if (this.stopping) return; // intentional stop -- never reconnect
-    if (this.reconnectScheduled) return; // a paired error+close -- handle once
     this.socket = null;
     this.ready = false;
+    this.commitWhenReady = false;
+    this.sentSamplesSinceCommit = 0; // the next socket is a fresh upstream session
+    if (this.stopping) return; // intentional stop -- never reconnect
+
+    if (this.recycled) {
+      this.recycled = false;
+      if (this.speaking) this.openSocket();
+      else this.dormant = true;
+      return;
+    }
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.opts.onError?.(
-        `STT connection lost and could not be restored after ${this.maxReconnectAttempts} attempts. Please tap the mic to restart listening.`,
+        "Lost the connection and couldn't get it back. Tap the mic to start listening again.",
       );
       return;
     }
 
     const attempt = this.reconnectAttempts;
     this.reconnectAttempts += 1;
-    this.reconnectScheduled = true;
-    this.opts.onError?.("STT connection lost -- reconnecting…");
+    this.opts.onError?.("Lost the connection for a moment -- reconnecting…");
     this.reconnectHandle = setTimeout(() => {
       this.reconnectHandle = null;
-      this.reconnectScheduled = false;
       if (this.stopping || this.socket) return;
       this.openSocket(); // mic/VAD still running; frames re-buffer until `ready`
     }, this.reconnectDelayMs(attempt));
@@ -194,7 +229,7 @@ export class WsSttClient implements SttProvider {
   stop(): void {
     const socket = this.socket;
     this.stopping = true;
-    this.reconnectScheduled = false;
+    this.dormant = false;
     if (this.reconnectHandle !== null) {
       clearTimeout(this.reconnectHandle);
       this.reconnectHandle = null;
@@ -259,7 +294,11 @@ export class WsSttClient implements SttProvider {
    * ~120 ms of audio is a fleeting VAD blip -- neither committed nor submitted. */
   private finalizeUtterance(): void {
     const socket = this.socket;
-    if (!socket || socket.readyState !== WS_OPEN || !this.ready) return;
+    if (!socket) return;
+    if (socket.readyState !== WS_OPEN || !this.ready) {
+      this.commitWhenReady = true; // the utterance is still in the prebuffer
+      return;
+    }
     const minSamples = this.opts.mic.sampleRate * 0.12;
     if (this.sentSamplesSinceCommit < minSamples) return;
 
@@ -294,6 +333,11 @@ export class WsSttClient implements SttProvider {
         // gets the full reconnect allowance again.
         this.reconnectAttempts = 0;
         this.flushPrebuffer();
+        if (this.commitWhenReady) {
+          this.commitWhenReady = false;
+          // Still speaking means a new utterance began; its own end commits both.
+          if (!this.speaking) this.finalizeUtterance();
+        }
         break;
       case "interim":
         // The bridge sends the running (accumulated) transcript; keep the latest so
@@ -317,9 +361,22 @@ export class WsSttClient implements SttProvider {
         this.opts.onError?.(msg.message);
         break;
       case "closed":
-        this.opts.onError?.(`STT session closed: ${msg.reason}`);
+        if (msg.reason === "idle_timeout" || msg.reason === "max_duration") {
+          this.recycled = true;
+        } else {
+          this.opts.onError?.(CLOSE_MESSAGES[msg.reason]);
+        }
         break;
     }
+  }
+
+  /** Drop all but the last second of buffered audio: the dormant stretch before it
+   * is silence, which would only be billed (and invite hallucinated words). */
+  private keepPreRoll(): void {
+    let samples = 0;
+    let i = this.prebuffer.length;
+    while (i > 0 && samples < this.opts.mic.sampleRate) samples += this.prebuffer[--i]!.length;
+    this.prebuffer = this.prebuffer.slice(i);
   }
 
   private flushPrebuffer(): void {

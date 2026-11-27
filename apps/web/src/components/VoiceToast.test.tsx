@@ -3,7 +3,7 @@ import { act } from "@testing-library/react";
 import type { ChatEntry } from "@yammer/shared";
 import { VoiceToast } from "./VoiceToast";
 import { renderWithStore } from "../test/render";
-import { EXIT_MS, replyHoldMs } from "../util/toast";
+import { EXIT_MS, FADE_AFTER_TYPED_MS, REVEAL_MS_PER_CHAR } from "../util/toast";
 import type { AppStore } from "../store/store";
 
 const REPLY = "The opening works; the closing paragraph overreaches.";
@@ -17,16 +17,26 @@ function setup(initial: { chat: ChatEntry[]; activePanel?: "chat" | "document" }
   const q = (sel: string) => harness.container.querySelector(sel);
   const update = (fn: Partial<AppStore> | ((s: AppStore) => Partial<AppStore>)) => act(() => harness.store.setState(fn));
   const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-  return { ...harness, q, update, advance };
+  // Each character is its own timer, scheduled once the previous one renders.
+  const typeChars = (n: number) => {
+    for (let i = 0; i < n; i++) advance(REVEAL_MS_PER_CHAR);
+  };
+  const shown = () => q(".qa-toast-text")?.textContent;
+  const add = (entry: ChatEntry) => update((s) => ({ app: { ...s.app, chat: [...s.app.chat, entry] } }));
+  return { ...harness, q, update, advance, typeChars, shown, add };
 }
 
 describe("VoiceToast", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("shows the latest AI reply in full over the document panel", () => {
-    const { q } = setup({ chat: asked });
-    expect(q(".qa-toast-ai")?.textContent).toBe(REPLY);
+  it("types the latest AI reply out at reading speed over the document panel", () => {
+    const { typeChars, shown } = setup({ chat: asked });
+    expect(shown()).toBe("");
+    typeChars(11);
+    expect(shown()).toBe("The opening");
+    typeChars(REPLY.length - 11);
+    expect(shown()).toBe(REPLY);
   });
 
   it("renders nothing while the chat panel is showing", () => {
@@ -34,14 +44,15 @@ describe("VoiceToast", () => {
     expect(container.querySelector(".qa-voice-toast")).toBeNull();
   });
 
-  it("holds while the turn runs, then sinks away a length-scaled time after it settles", () => {
-    const { q, update, advance } = setup({ chat: asked });
+  it("leaves 2s after the typing ends, once the turn has settled", () => {
+    const { q, update, advance, typeChars } = setup({ chat: asked });
     update({ workingAnchorId: "u1" });
+    typeChars(REPLY.length);
     advance(60_000);
     expect(q(".qa-toast-ai")).not.toBeNull();
 
     update({ workingAnchorId: null });
-    advance(replyHoldMs(REPLY) - 1);
+    advance(FADE_AFTER_TYPED_MS - 1);
     expect(q(".qa-toast-ai")?.classList.contains("qa-toast-in")).toBe(true);
     advance(1);
     expect(q(".qa-toast-ai")?.classList.contains("qa-toast-out")).toBe(true);
@@ -49,35 +60,47 @@ describe("VoiceToast", () => {
     expect(q(".qa-toast-reply")).toBeNull();
   });
 
-  it("restarts the hold when the reply's text grows", () => {
-    const { q, update, advance } = setup({ chat: asked });
-    advance(replyHoldMs(REPLY) - 100);
-    const longer = `${REPLY} Want me to draft a new one?`;
-    update((s) => ({ app: { ...s.app, chat: [asked[0]!, { ...asked[1]!, text: longer } as ChatEntry] } }));
-    advance(replyHoldMs(longer) - 1);
-    expect(q(".qa-toast-ai")?.textContent).toBe(longer);
+  it("types a second reply into the same ticker and waits for it before leaving", () => {
+    const { q, advance, typeChars, shown, add } = setup({ chat: asked });
+    typeChars(REPLY.length);
+    advance(FADE_AFTER_TYPED_MS - 100);
+    add({ kind: "ai_message", id: "a2", at: "t", text: "More." });
+    expect(shown()).toBe(REPLY);
+
+    typeChars("\n\nMore.".length);
+    expect(shown()).toBe(`${REPLY}\n\nMore.`);
+    advance(FADE_AFTER_TYPED_MS - 1);
     expect(q(".qa-toast-ai")?.classList.contains("qa-toast-in")).toBe(true);
   });
 
+  it("shows only the new reply when one arrives after the last has left", () => {
+    const { q, advance, typeChars, shown, add } = setup({ chat: asked });
+    typeChars(REPLY.length);
+    advance(FADE_AFTER_TYPED_MS);
+    advance(EXIT_MS);
+    expect(q(".qa-toast-reply")).toBeNull();
+
+    add({ kind: "ai_message", id: "a2", at: "t", text: "Research done." });
+    typeChars("Research done.".length);
+    expect(shown()).toBe("Research done.");
+  });
+
   it("retires the reply as soon as the user speaks again", () => {
-    const { q, update } = setup({ chat: asked });
-    update((s) => ({
-      app: { ...s.app, chat: [...s.app.chat, { kind: "user_message", id: "u2", at: "t", text: "Next." }] },
-    }));
+    const { q, add } = setup({ chat: asked });
+    add({ kind: "user_message", id: "u2", at: "t", text: "Next." });
     expect(q(".qa-toast-reply")).toBeNull();
   });
 
-  it("keeps an error up until the user speaks again", () => {
-    const { q, update, advance } = setup({
+  it("shows an error in full at once and keeps it up until the user speaks again", () => {
+    const { q, advance, shown, add } = setup({
       chat: [...asked, { kind: "error", id: "x1", at: "t", message: "Microphone disconnected" }],
     });
+    expect(shown()).toBe("Microphone disconnected");
     advance(10 * 60_000);
-    expect(q(".qa-toast-error")?.textContent).toBe("Microphone disconnected");
+    expect(q(".qa-toast-error .qa-toast-text")?.textContent).toBe("Microphone disconnected");
     expect(q(".qa-toast-error")?.getAttribute("role")).toBe("alert");
 
-    update((s) => ({
-      app: { ...s.app, chat: [...s.app.chat, { kind: "user_message", id: "u2", at: "t", text: "Hello?" }] },
-    }));
+    add({ kind: "user_message", id: "u2", at: "t", text: "Hello?" });
     expect(q(".qa-toast-error")).toBeNull();
   });
 

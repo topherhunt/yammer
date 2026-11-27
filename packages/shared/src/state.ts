@@ -214,7 +214,7 @@ export type Effect =
       type: "scroll_to";
       target: "document" | "chat";
       direction: "up" | "down";
-      amount: "line" | "page";
+      amount: "line" | "page" | "end";
     }
   | { type: "set_listening"; state: ListeningState }
   | { type: "copy_to_clipboard"; text: string }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ChatEntry } from "@yammer/shared";
 import { cx } from "../util/cx";
 import { useAppStore } from "../store/context";
+import { scrollCommandTop } from "../util/scroll";
 import { ChatComposer } from "./ChatComposer";
 import { SpendMeter } from "./SpendMeter";
 
@@ -124,30 +125,47 @@ export function ChatSidebar() {
     const last = s.app.chat[s.app.chat.length - 1];
     return last && "text" in last ? last.text : "";
   });
+  // On a phone the list is display:none while the document shows; it must re-pin
+  // when it becomes visible, since nothing could scroll it while hidden.
+  const activePanel = useAppStore((s) => s.app.activePanel);
+  const scrollCommand = useAppStore((s) => s.scrollCommand);
   const listRef = useRef<HTMLUListElement>(null);
+  // Whether to follow new messages: true unless the reader's last scroll left them
+  // away from the bottom. Measured on scroll, not after an update, because a big
+  // update has already pushed the bottom out of reach by the time it is measured.
+  const followRef = useRef(true);
+  const onScroll = () => {
+    const el = listRef.current!;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
 
   useEffect(() => {
     const el = listRef.current;
-    if (!el) return;
-    // Only auto-follow when the user is already near the bottom -- never yank them
-    // away from earlier messages they scrolled up to read.
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (!nearBottom) return;
-    if (typeof requestAnimationFrame !== "function") {
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
+    if (!el || !followRef.current) return;
+    // Pin now, so a scroll command in this same commit starts from the bottom.
+    el.scrollTop = el.scrollHeight;
+    if (typeof requestAnimationFrame !== "function") return;
     // A new entry grows from height 0 to full over ~300ms, so one scroll at insert
-    // time lands short. Keep pinning to the bottom for the animation's duration so
-    // the whole message ends up visible.
+    // time lands short. Keep pinning for the animation's duration, unless a scroll
+    // command moves the reader away meanwhile.
     const start = performance.now();
     let raf = requestAnimationFrame(function pin() {
+      if (!followRef.current) return;
       el.scrollTop = el.scrollHeight;
       if (performance.now() - start < 360) raf = requestAnimationFrame(pin);
     });
     return () => cancelAnimationFrame(raf);
     // Also re-pin as the streaming reply grows, so it stays in view while it types.
-  }, [chat.length, lastEntryText]);
+  }, [chat.length, lastEntryText, activePanel]);
+
+  // Voice-driven scroll commands (declared after the pin, so in a commit that both
+  // shows the chat and scrolls it, the command has the last word).
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !scrollCommand || scrollCommand.target !== "chat") return;
+    el.scrollTop = scrollCommandTop(el, scrollCommand, 20);
+    followRef.current = scrollCommand.direction === "down" && scrollCommand.amount === "end";
+  }, [scrollCommand]);
 
   return (
     <div className="flex h-full flex-col">
@@ -159,6 +177,7 @@ export function ChatSidebar() {
         role="log"
         aria-label="Conversation"
         aria-live="polite"
+        onScroll={onScroll}
         className={cx("qa-chat-list flex flex-1 flex-col gap-2 overflow-y-auto p-3")}
       >
         {chat.length === 0 ? (

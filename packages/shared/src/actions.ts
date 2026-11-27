@@ -130,11 +130,13 @@ export const loadDocumentAction = z.object({
 
 // -- Navigation / UI ------------------------------------------------------
 
+// `end` goes all the way: up to the top, down to the bottom (the latest chat).
+// Scrolling a panel also shows it on a phone, where only one panel is visible.
 export const scrollAction = z.object({
   type: z.literal("scroll"),
   target: z.enum(["document", "chat", "active"]).default("active"),
   direction: z.enum(["up", "down"]),
-  amount: z.enum(["line", "page"]).default("page"),
+  amount: z.enum(["line", "page", "end"]).default("page"),
 });
 
 // The single way to open any dialog. `sort` is only meaningful for the load

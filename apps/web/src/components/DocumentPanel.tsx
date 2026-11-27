@@ -7,6 +7,7 @@ import { addHighlight, clearHighlights, editHighlights } from "../editor/highlig
 import { cursorField, setCursorPos } from "../editor/cursor-extension";
 import { markdownInline } from "../editor/markdown-extension";
 import { randomWelcome } from "../util/welcome";
+import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
 
 // The document surface: a CodeMirror 6 plain-text/markdown editor. Reducer edits
@@ -148,11 +149,7 @@ export function DocumentPanel() {
     const view = viewRef.current;
     if (!view || !scrollCommand || scrollCommand.target !== "document") return;
     const dom = view.scrollDOM;
-    const step =
-      scrollCommand.amount === "page"
-        ? dom.clientHeight * 0.9 || 400
-        : view.defaultLineHeight || 20;
-    dom.scrollBy({ top: scrollCommand.direction === "down" ? step : -step });
+    dom.scrollTop = scrollCommandTop(dom, scrollCommand, view.defaultLineHeight);
   }, [scrollCommand]);
 
   return (
