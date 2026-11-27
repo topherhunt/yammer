@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 /* Genuine multi-property, stateful widgets that can't be composed from
-   utilities: the fading edit highlight, the mic VAD pulse, and the finalize
-   radial. Everything else is utility-first. */
+   utilities: the fading edit highlight, the mic VAD pulse, the finalize
+   radial, and the chat/toast entry animations. Everything else is utility-first. */
 
 @layer components {
   /* The standard app button: flat and solid-filled (no gradient, border or
@@ -57,6 +57,42 @@
   @media (prefers-reduced-motion: reduce) {
     .qa-chat-anim {
       animation: none;
+    }
+  }
+
+  /* The phone voice toast's reply bubble rises in and sinks away (VoiceToast.tsx;
+     EXIT_MS in util/toast.ts must match qa-toast-out's duration). */
+  .qa-toast-in {
+    animation: qa-toast-rise 300ms ease-out;
+  }
+  .qa-toast-out {
+    animation: qa-toast-rise 300ms ease-in reverse forwards;
+  }
+
+  @keyframes qa-toast-rise {
+    from {
+      transform: translateY(2rem);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes qa-toast-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qa-toast-in,
+    .qa-toast-out {
+      animation-name: qa-toast-fade;
     }
   }
 

@@ -22,6 +22,7 @@ import {
   type ActionType,
   type AppState,
   type DialogKind,
+  type Panel,
   type SituationalContext,
   type Version,
 } from "@yammer/shared";
@@ -48,6 +49,8 @@ export interface EvalCase {
   priorTexts?: string[];
   /** A dialog to present as already open (close_dialog / restore-from-history cases). */
   openDialog?: DialogKind;
+  /** The panel showing on a phone; defaults to "document" as in a live session. */
+  activePanel?: Panel;
   /** A version the model already opened, as in the follow-up turn after read_version. */
   readVersionSeq?: number;
   /** Earlier turns of the conversation, oldest first, shown as recent chat. */
@@ -171,6 +174,7 @@ function stateForCase(c: EvalCase): AppState {
     undoStack: history.map((v) => v.id),
     undoCursor: history.length - 1,
     openDialog: c.openDialog ?? null,
+    activePanel: c.activePanel ?? "document",
     readVersion:
       c.readVersionSeq === undefined
         ? null
@@ -375,6 +379,76 @@ const LIBRARY = [
   { id: "doc-grocery", name: "Untitled 1", opening: "Milk, eggs, sourdough, two lemons, coffee beans." },
   { id: "doc-letter", name: "Untitled 2", opening: "Dear Sam, thank you for the birthday card. The garden is finally blooming." },
   { id: "doc-wood", name: "Untitled 3", opening: "How much wood would a woodchuck chuck if a woodchuck could chuck wood?" },
+];
+
+// -- switching panels on a phone (only one of chat / document shows at a time) --
+
+const WOODCHUCK =
+  "How much wood can a woodchuck chuck? It can shuck over five hundred thousand kilometers per second, according to the latest science.\n\nHow much would *you* chuck if you could chuck wood?\n\nI've often reflected on this deeply eschatological question and wondered what a woodchuck could possibly tell us about the end of the world.\n\nThere's no deeper question. There's no more important crisis for us to face as a nation than the question of the woodchuck. As silly as it sounds, it is the question on which our civilization quietly turns.";
+// The real session where the model, asked to show the chat, opened the history and
+// then the menu and said it had no way to show the chat.
+const ASSESSMENT_CHAT: NonNullable<EvalCase["earlierChat"]> = [
+  { role: "user", text: "So can you open that woodchuck document? I want to know what you think about it and what we can work on next." },
+  { role: "ai", text: "Honest take: the opening is playful and the \"There's no deeper question\" paragraph has a fun escalation. The closing paragraph states its stakes very broadly. Next, I'd suggest either tightening that closing paragraph or adding a paragraph that answers the \"how much would you chuck\" question. Want me to draft one of those?" },
+];
+
+function ensureShowsPanel(actions: Action[], panel: Panel): void {
+  ensureAbsent(actions, "open_dialog", `showing the ${panel} panel must not open a dialog`);
+  const set = pick(actions, "set_panel");
+  ensure(set.panel === panel, `set_panel should target ${panel}, got "${set.panel}"`);
+}
+
+const PANEL_CASES: EvalCase[] = [
+  {
+    name: "\"switch to the chat panel\" becomes a set_panel targeting chat",
+    docText: "A draft shown in the document panel on a phone.",
+    transcript: "Switch to the chat panel.",
+    assert: ({ actions }) => ensureShowsPanel(actions, "chat"),
+  },
+  {
+    name: "\"I can't see if you said anything, show the chat\" shows the chat panel",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "I I can't see if you said anything. Can you show the chat?",
+    assert: ({ actions }) => ensureShowsPanel(actions, "chat"),
+  },
+  {
+    name: "asking for the chat while the history dialog is open closes it and shows the chat panel",
+    docText: WOODCHUCK,
+    openDialog: "history",
+    earlierChat: [
+      ...ASSESSMENT_CHAT,
+      { role: "user", text: "I can't see if you said anything. Can you show the chat?" },
+      { role: "ai", text: "Sorry about that. I've opened the edit history for you to look at instead." },
+    ],
+    transcript: "Uh no, I'm not asking you to show the edit history. I was asking you to show the chat.",
+    assert: ({ actions }) => {
+      pick(actions, "close_dialog");
+      ensureShowsPanel(actions, "chat");
+    },
+  },
+  {
+    name: "a voice-only user on a phone asking to see the chat gets the chat panel, not the menu",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "So I'm on the phone and I can only see the document view. And in the top right corner, I see the toggle between chat and document. And I'm not able to click on the chat. I only have my voice. So can you please show the chat?",
+    assert: ({ actions }) => ensureShowsPanel(actions, "chat"),
+  },
+  {
+    name: "\"show me what you said\" shows the chat panel",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "Show me what you said.",
+    assert: ({ actions }) => ensureShowsPanel(actions, "chat"),
+  },
+  {
+    name: "\"take me back to the document\" from the chat panel shows the document panel",
+    docText: WOODCHUCK,
+    activePanel: "chat",
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "Okay, thanks. Take me back to the document.",
+    assert: ({ actions }) => ensureShowsPanel(actions, "document"),
+  },
 ];
 
 export const cases: EvalCase[] = [
@@ -711,15 +785,7 @@ export const cases: EvalCase[] = [
       pick(actions, "close_dialog");
     },
   },
-  {
-    name: "\"switch to the chat panel\" becomes a set_panel targeting chat (mobile)",
-    docText: "A draft shown in the document panel on a phone.",
-    transcript: "Switch to the chat panel.",
-    assert: ({ actions }) => {
-      const panel = pick(actions, "set_panel");
-      ensure(panel.panel === "chat", `set_panel should target chat, got "${panel.panel}"`);
-    },
-  },
+  ...PANEL_CASES,
   {
     name: "a two-fix turn becomes an edit_text carrying both corrections",
     docText:

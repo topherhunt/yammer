@@ -276,7 +276,7 @@ For a single user, Tavily's or Exa's free tier means research costs **$0/mo** un
 
 ## 9. Frontend architecture
 
-- **Layout**: two panels -- chat sidebar left, document right (desktop); single panel with voice toggle on mobile (iOS-first responsive).
+- **Layout**: two panels -- chat sidebar left, document right (desktop); single panel with voice toggle on mobile (iOS-first responsive). On the mobile document panel, a bottom toast shows each AI reply in full (held for a length-scaled time, self-scrolling if long), errors until the user next speaks, and a "Heard: ... / Working..." status line.
 - **Components**: `AppShell`, `ChatSidebar` (message list + thinking status + `ListeningIndicator` + `SpendMeter` gray total at the bottom), `DocumentPanel` (CodeMirror), `Dialog` host for `menu | help | load | history`, and a "Download diagnostic log" affordance in the menu (also voice-triggerable).
 - **Store (Zustand)** holds `AppState`; UI is a pure function of it. Actions from the reducer drive both editor transactions and dialog state.
 - **Chat log** shows every edit and restore attributed to `user` or `ai`, plus AI chat messages and thinking statuses.
