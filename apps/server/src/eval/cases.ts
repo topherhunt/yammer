@@ -40,6 +40,8 @@ export interface EvalCase {
   name: string;
   /** Starting document text; omitted for "no document open" cases (e.g. new doc). */
   docText?: string;
+  /** The open document's name; defaults to "Draft". */
+  docName?: string;
   /**
    * Older full-text snapshots that precede `docText`, oldest first. When present,
    * they build a real multi-version timeline (create + edits) so restore/undo cases
@@ -47,6 +49,12 @@ export interface EvalCase {
    * always the current (latest) text; `priorTexts[0]` becomes the create version.
    */
   priorTexts?: string[];
+  /**
+   * A real session's edit history, oldest first, the last entry being the current
+   * version: each becomes a version of `docText`, since the model sees these lines
+   * but never those versions' text. Can't be combined with `priorTexts`.
+   */
+  history?: Pick<Version, "author" | "kind" | "summary">[];
   /** A dialog to present as already open (close_dialog / restore-from-history cases). */
   openDialog?: DialogKind;
   /** The panel showing on a phone; defaults to "document" as in a live session. */
@@ -131,20 +139,32 @@ function stateForCase(c: EvalCase): AppState {
 
   // Build the version chain oldest-first: priorTexts (if any) precede the current
   // docText. The first is the create version; the rest are edits. This gives
-  // restore/undo cases a genuine timeline the model can point back to.
-  const texts = c.priorTexts ? [...c.priorTexts, c.docText] : [c.docText];
+  // restore/undo cases a genuine timeline the model can point back to. A case's
+  // `history` replaces this with a real session's summaries instead.
+  if (c.priorTexts && c.history) {
+    throw new Error(`eval case "${c.name}" gives both priorTexts and history`);
+  }
+  const docText = c.docText;
+  const entries = c.history
+    ? c.history.map((h) => ({ ...h, text: docText }))
+    : (c.priorTexts ? [...c.priorTexts, docText] : [docText]).map((text, i) => ({
+        text,
+        author: i === 0 ? ("user" as const) : ("ai" as const),
+        kind: i === 0 ? ("create" as const) : ("edit" as const),
+        summary: i === 0 ? "Created document" : `Edit ${i}`,
+      }));
   const history: Version[] = [];
   let parent: Version | null = null;
-  texts.forEach((text, i) => {
+  entries.forEach(({ text, author, kind, summary }, i) => {
     const version = createVersion({
       id: `v${i}`,
       createdAt: FIXED_AT,
       documentId: "doc-1",
       parent,
-      author: i === 0 ? "user" : "ai",
-      kind: i === 0 ? "create" : "edit",
+      author,
+      kind,
       newText: text,
-      summary: i === 0 ? "Created document" : `Edit ${i}`,
+      summary,
     });
     history.push(version);
     parent = version;
@@ -156,13 +176,13 @@ function stateForCase(c: EvalCase): AppState {
   return initialState({
     activeDocument: {
       id: "doc-1",
-      name: "Draft",
+      name: c.docName ?? "Draft",
       text: c.docText,
       currentVersionId: head.id,
       currentSeq: head.seq,
     },
     documents: [
-      { id: "doc-1", name: "Draft", createdAt: FIXED_AT, updatedAt: FIXED_AT },
+      { id: "doc-1", name: c.docName ?? "Draft", createdAt: FIXED_AT, updatedAt: FIXED_AT },
       ...(c.otherDocuments ?? []).map((d) => ({
         id: d.id,
         name: d.name,
@@ -509,7 +529,74 @@ const DOCUMENT_SCROLLS: NonNullable<EvalCase["earlierChat"]> = [
   { role: "user", text: "Fantastic. Now scroll up another, I don't know, three lines." },
 ];
 
+// A later session on that document, which still ends with two follow-ups the model
+// typed in: "another five lines, please" after two scrolls up went down to the
+// bottom, and "another line" after a run of scrolls up was typed in again.
+const WOODCHUCK_LEFTOVERS =
+  "How much wood can a woodchuck chuck? It can shuck over five hundred thousand kilometers per second, according to the latest science.\n\n How much would *you* chuck if you could chuck wood?\n\nI've often reflected on this deeply eschatological question and wondered what a woodchuck could possibly tell us about the end of the world.\n\nThere's no deeper question. There's no more important crisis for us to face as a nation than the question of the woodchuck. As silly as it sounds, it is the question on which our civilization quietly turns.\n\nIf the woodchuck is the question on which our civilization quietly turns, then the real danger is not that we answer it wrongly, but that we stop asking it at all. Every age has its settled questions, the ones nobody bothers to reexamine because they seem too small to matter. Yet the small questions are often where the large structures of belief first begin to crack, and where a society learns whether it can still look at its own assumptions with honest curiosity.\n\nPerhaps that is the eschatological lesson hidden in the woodchuck. The end of the world, if it comes, will probably not arrive as a single dramatic revelation. It will arrive as a long accumulation of things we stopped wondering about: how much wood we could chuck, what we owed one another, and whether anyone still remembered why the question had mattered in the first place. Another five lines. Another three lines.";
+// Its edit history, which the model reads between the conversation and the new
+// transcript: without it, the direction slip does not reproduce.
+const WOODCHUCK_LEFTOVERS_HISTORY: NonNullable<EvalCase["history"]> = [
+  { author: "user", kind: "create", summary: "Created document" },
+  { author: "user", kind: "edit", summary: "Edited by keyboard" },
+  { author: "ai", kind: "rename", summary: "Renamed to \"Woodchuck\"" },
+  ...[
+    "Inserted \"It can shuck over five hundred kilomete…\"",
+    "Inserted \"\"",
+    "Inserted \"How much would would you chuck if you c…\"",
+    "Replaced \"you\" with \"*you*\"",
+    "Inserted \"thousand million bazillion crazy insane\"",
+    "Inserted \"Often reflected on this deeply eschatol…\"",
+    "Replaced \"Often reflected on this deeply eschatol…\" with \"I've often reflected on this deeply esc…\"",
+    "Inserted \"\"",
+    "Inserted \"There's no deeper question. There's no …\"",
+    "Applied 2 edits",
+    "Replaced \"It can shuck over five hundred thousand…\" with \"It can shuck over five hundred thousand…\"",
+    "Replaced \"How much would *you* chuck if you could…\" with \"How much would *you* chuck if you could…\"",
+    "Replaced \"I've often reflected on this deeply esc…\" with \"I've often reflected on this deeply esc…\"",
+    "Inserted \"If the woodchuck is the question on whi…\"",
+    "Inserted \"Another five lines.\"",
+    "Inserted \"Another three lines.\"",
+  ].map((summary) => ({ author: "ai" as const, kind: "edit" as const, summary })),
+];
+const SCROLLING_BACK_UP: NonNullable<EvalCase["earlierChat"]> = [
+  { role: "ai", text: "Hi there! What would you like to work on?\n\nSay \"Yammer, wake up\" to resume after you pause the mic." },
+  { role: "user", text: "Hey, can you open up that woodshop document? I want to see where we're at, and I would like to hear your recommendations about it too." },
+  { role: "ai", text: "I don't see a document with \"woodshop\" in its name. The closest is \"Woodchuck,\" which I'll open for you now. If you meant a different one, let me know." },
+  { role: "user", text: "Yeah, this is the one. Can you scroll down please? And uh what do you think about this document? What's your assessment of where it is?" },
+  { role: "ai", text: "Scrolled down. My assessment: the piece has a strong, playful hook and a clear through-line. The woodchuck tongue-twister becomes a vehicle for real stakes, \"the question on which our civilization quietly turns,\" and the closing paragraph lands the idea that the end of the world arrives through things we stopped wondering about. Weaknesses: the opening paragraphs repeat \"eschatological\" and \"question\" a lot, the \"Another five lines. Another three lines.\" at the end is a leftover dictation command that should be removed, and the stray leading space in paragraph 3 should go. Want me to clean those up?" },
+  { role: "user", text: "Can you scroll up a couple of lines?" },
+  { role: "user", text: "Another couple lines." },
+];
+const SCROLLED_TO_THE_TOP: NonNullable<EvalCase["earlierChat"]> = [
+  ...SCROLLING_BACK_UP,
+  { role: "user", text: "And another five lines, please." },
+  { role: "user", text: "Now wait, I asked you to scroll up another five lines, but then you scrolled all the way back down to the bottom." },
+  { role: "ai", text: "Sorry about that. I'll scroll up five lines now." },
+  { role: "user", text: "Now another five lines." },
+  { role: "user", text: "Another five lines" },
+  { role: "user", text: "Another three lines." },
+];
+
 const SCROLL_CASES: EvalCase[] = [
+  {
+    name: "\"and another five lines, please\" after scrolling up twice scrolls up, not down",
+    docText: WOODCHUCK_LEFTOVERS,
+    docName: "Woodchuck",
+    history: WOODCHUCK_LEFTOVERS_HISTORY,
+    earlierChat: SCROLLING_BACK_UP,
+    transcript: "And another five lines, please.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "document", "document", "up", "line", 5),
+  },
+  {
+    name: "\"another line\" after a run of scrolls up scrolls up one line instead of being typed in",
+    docText: WOODCHUCK_LEFTOVERS,
+    docName: "Woodchuck",
+    history: WOODCHUCK_LEFTOVERS_HISTORY,
+    earlierChat: SCROLLED_TO_THE_TOP,
+    transcript: "Another line.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "document", "document", "up", "line", 1),
+  },
   {
     name: "\"scroll down in the chat, I can't see the latest messages\" scrolls the chat to its end",
     docText: WOODCHUCK,

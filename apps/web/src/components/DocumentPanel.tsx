@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Annotation, EditorState } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { computeChange } from "../editor/changes";
 import { addHighlight, clearHighlights, editHighlights } from "../editor/highlight-extension";
@@ -41,10 +41,13 @@ export function DocumentPanel() {
   const doc = useAppStore((s) => s.app.activeDocument);
   const cursor = useAppStore((s) => s.app.cursor);
   const scrollCommand = useAppStore((s) => s.scrollCommand);
+  const activePanel = useAppStore((s) => s.app.activePanel);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const lastDocIdRef = useRef<string | null>(null);
+  // The latest reducer edit (its start to the cursor after it), not yet scrolled into view.
+  const editToShowRef = useRef<SelectionRange | null>(null);
   // A stable, randomly-framed welcome for the empty-document state.
   const [welcome] = useState(randomWelcome);
 
@@ -105,6 +108,7 @@ export function DocumentPanel() {
         });
       }
       lastDocIdRef.current = null;
+      editToShowRef.current = null;
       return;
     }
     const current = view.state.doc.toString();
@@ -115,6 +119,7 @@ export function DocumentPanel() {
         effects: clearHighlights.of(),
       });
       lastDocIdRef.current = doc.id;
+      editToShowRef.current = null;
       return;
     }
     if (current === doc.text) return;
@@ -129,6 +134,7 @@ export function DocumentPanel() {
         at: Date.now(),
       }),
     });
+    editToShowRef.current = EditorSelection.range(change.from, cursor);
   }, [doc]);
 
   // Reflect the store's cursor (moved by AI edits / place_cursor / a load) as the
@@ -150,7 +156,26 @@ export function DocumentPanel() {
     if (!view || !scrollCommand || scrollCommand.target !== "document") return;
     const dom = view.scrollDOM;
     dom.scrollTop = scrollCommandTop(dom, scrollCommand, view.defaultLineHeight);
+    // The user said where to look, which beats showing an edit from the same turn.
+    editToShowRef.current = null;
   }, [scrollCommand]);
+
+  // Scroll the latest edit and the cursor after it into view, a line and a half
+  // from the edge so new text never sits flush against it. A hidden editor (the
+  // phone's chat panel is up) has no height, so the edit waits until it shows.
+  // Runs after the scroll-command effect so a voice scroll can cancel it first.
+  useEffect(() => {
+    const view = viewRef.current;
+    const edit = editToShowRef.current;
+    if (!view || !edit || view.scrollDOM.clientHeight === 0) return;
+    editToShowRef.current = null;
+    view.dispatch({
+      effects: EditorView.scrollIntoView(edit, {
+        y: "nearest",
+        yMargin: 1.5 * view.defaultLineHeight,
+      }),
+    });
+  }, [doc, activePanel]);
 
   return (
     <div className="flex h-full flex-col">

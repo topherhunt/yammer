@@ -195,6 +195,12 @@
   padding: 0.5rem 1rem;
 }
 
+/* About a line and a half of room below the last line (with the scroller's padding),
+   so the end of the document reads as the end. Matches DocumentPanel's edit margin. */
+.qa-document-editor .cm-content {
+  padding-bottom: 2em;
+}
+
 .qa-document-editor .cm-focused {
   outline: none;
 }
