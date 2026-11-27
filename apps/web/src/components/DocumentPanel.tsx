@@ -158,7 +158,7 @@ export function DocumentPanel() {
   return (
     <div className="flex h-full flex-col">
       {doc && (
-        <div className="border-b border-gray-200 px-4 py-2 dark:border-gray-800">
+        <div className="border-b border-gray-200 px-4 py-2 dark:border-slate-700/60">
           <DocumentTitle name={doc.name} />
         </div>
       )}
@@ -174,7 +174,7 @@ export function DocumentPanel() {
         {!doc && (
           // No document open: a centered welcome card over the (empty) editor.
           <div className="absolute inset-0 flex items-center justify-center p-6">
-            <div className="qa-welcome max-w-md rounded-xl border border-gray-500/40 bg-gray-800 px-6 py-5 text-center shadow-lg dark:border-gray-600">
+            <div className="qa-welcome max-w-md rounded-xl border border-gray-500/40 bg-gray-800 px-6 py-5 text-center shadow-lg dark:border-transparent dark:bg-slate-700 dark:shadow-none">
               <div className="mb-1.5 text-base font-semibold text-gray-100">
                 {welcome.title}
               </div>
@@ -217,7 +217,7 @@ function DocumentTitle({ name }: { name: string }) {
     return (
       <input
         ref={inputRef}
-        className="qa-document-name-input w-full rounded border border-gray-300 bg-white px-1.5 py-0.5 text-sm font-medium text-gray-800 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+        className="qa-document-name-input w-full rounded border border-gray-300 bg-white px-1.5 py-0.5 text-sm font-medium text-gray-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -238,7 +238,7 @@ function DocumentTitle({ name }: { name: string }) {
   return (
     <button
       type="button"
-      className="qa-document-name -mx-1 rounded px-1 py-0.5 text-left text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+      className="qa-document-name -mx-1 rounded px-1 py-0.5 text-left text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-slate-200 dark:hover:bg-slate-700"
       title="Click to rename"
       onClick={() => {
         setDraft(name);

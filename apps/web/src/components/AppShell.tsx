@@ -19,13 +19,13 @@ export function AppShell() {
   const showChat = activePanel === "chat";
 
   return (
-    <div className="qa-app-shell flex h-screen flex-col bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-100">
-      <header className="qa-app-header flex items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
+    <div className="qa-app-shell flex h-screen flex-col bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
+      <header className="qa-app-header flex items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <button
             type="button"
             aria-label="Open menu"
-            className="qa-menu-button btn-3d bg-gray-100 px-2 py-1.5 text-gray-700 dark:bg-gray-800 dark:text-gray-200"
+            className="qa-menu-button btn bg-gray-100 px-2 py-1.5 text-gray-700 dark:bg-slate-800 dark:text-slate-200"
             onClick={() => api.getState().dispatch({ type: "open_dialog", dialog: "menu" })}
           >
             ☰
@@ -38,8 +38,8 @@ export function AppShell() {
             type="button"
             aria-pressed={showChat}
             className={cx(
-              "qa-panel-toggle-chat btn-3d px-2.5 py-1 text-xs",
-              showChat ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+              "qa-panel-toggle-chat btn px-2.5 py-1 text-xs",
+              showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
             )}
             onClick={() => api.getState().dispatch({ type: "set_panel", panel: "chat" })}
           >
@@ -49,8 +49,8 @@ export function AppShell() {
             type="button"
             aria-pressed={!showChat}
             className={cx(
-              "qa-panel-toggle-document btn-3d px-2.5 py-1 text-xs",
-              !showChat ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+              "qa-panel-toggle-document btn px-2.5 py-1 text-xs",
+              !showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
             )}
             onClick={() => api.getState().dispatch({ type: "set_panel", panel: "document" })}
           >
@@ -62,7 +62,7 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <aside
           className={cx(
-            "qa-chat-sidebar w-full shrink-0 border-r border-gray-200 dark:border-gray-800 md:flex md:w-1/3",
+            "qa-chat-sidebar w-full shrink-0 border-r border-gray-200 dark:border-r-0 md:flex md:w-1/3",
             showChat ? "flex" : "hidden",
           )}
         >
@@ -72,7 +72,7 @@ export function AppShell() {
         </aside>
         <main
           className={cx(
-            "qa-document-panel min-w-0 flex-1 md:flex",
+            "qa-document-panel min-w-0 flex-1 dark:bg-slate-800 md:flex",
             showChat ? "hidden" : "flex",
           )}
         >

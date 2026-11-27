@@ -9,7 +9,7 @@ export function SpendMeter() {
   const tokens = totalTokens(usages);
   const cost = totalCost(usages);
   return (
-    <div className="qa-spend-meter px-3 py-1.5 text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+    <div className="qa-spend-meter px-3 py-1.5 text-xs text-gray-400 dark:text-slate-500 tabular-nums">
       <span className="qa-spend-tokens">{formatTokens(tokens)} tokens</span>
       <span className="mx-1">·</span>
       <span className="qa-spend-usd">{formatUsd(cost)}</span>

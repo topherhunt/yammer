@@ -9,7 +9,7 @@ type AuthState = "loading" | "authed" | "anon";
 
 function FullScreen({ children }: { children: ReactNode }) {
   return (
-    <div className="grid h-screen place-items-center bg-white p-6 text-gray-900 dark:bg-gray-950 dark:text-gray-100">
+    <div className="grid h-screen place-items-center bg-white p-6 text-gray-900 dark:bg-slate-900 dark:text-slate-100">
       {children}
     </div>
   );
@@ -51,12 +51,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <FullScreen>
         <div className="qa-signin-screen flex flex-col items-center gap-6 text-center">
           <h1 className="text-3xl font-semibold">Yammer</h1>
-          <p className="max-w-xs text-sm text-gray-500 dark:text-gray-400">
+          <p className="max-w-xs text-sm text-gray-500 dark:text-slate-400">
             Write, edit, and research with your voice. Sign in to continue.
           </p>
           <a
             href="/auth/google"
-            className="qa-signin btn-3d bg-blue-500 px-6 py-3 text-base font-medium text-white"
+            className="qa-signin btn bg-blue-500 px-6 py-3 text-base font-medium text-white dark:bg-blue-600"
           >
             Sign in with Google
           </a>

@@ -17,26 +17,26 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
   switch (entry.kind) {
     case "user_message":
       return (
-        <div className="qa-chat-entry qa-chat-user rounded-lg bg-blue-500 px-3 py-2 text-sm text-white">
+        <div className="qa-chat-entry qa-chat-user rounded-lg bg-blue-500 px-3 py-2 text-sm text-white dark:bg-blue-600">
           {entry.text}
         </div>
       );
     case "ai_message":
       return (
-        <div className="qa-chat-entry qa-chat-ai rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-800 dark:bg-gray-800 dark:text-gray-100">
+        <div className="qa-chat-entry qa-chat-ai rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-800 dark:bg-slate-800 dark:text-slate-100">
           {entry.text}
         </div>
       );
     case "thinking":
       return (
-        <div className="qa-chat-entry qa-chat-thinking text-xs italic text-gray-500 dark:text-gray-400">
+        <div className="qa-chat-entry qa-chat-thinking text-xs italic text-gray-500 dark:text-slate-400">
           {entry.status}
         </div>
       );
     case "edit":
       return (
         <div
-          className="qa-chat-entry qa-chat-edit text-xs text-gray-600 dark:text-gray-300"
+          className="qa-chat-entry qa-chat-edit text-xs text-gray-600 dark:text-slate-300"
           data-author={entry.author}
         >
           <span className="qa-chat-author font-medium">
@@ -48,7 +48,7 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
     case "restore":
       return (
         <div
-          className="qa-chat-entry qa-chat-restore text-xs text-gray-600 dark:text-gray-300"
+          className="qa-chat-entry qa-chat-restore text-xs text-gray-600 dark:text-slate-300"
           data-author={entry.author}
         >
           <span className="qa-chat-author font-medium">
@@ -59,7 +59,7 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
       );
     case "research":
       return (
-        <div className="qa-chat-entry qa-chat-research rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200">
+        <div className="qa-chat-entry qa-chat-research rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 dark:border-slate-700 dark:text-slate-200">
           <span className="font-medium">Research: </span>
           {entry.summary}
         </div>
@@ -68,15 +68,15 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
       // A centered divider marking a document boundary in the session transcript.
       return (
         <div
-          className="qa-chat-entry qa-chat-document my-1 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+          className="qa-chat-entry qa-chat-document my-1 flex items-center gap-2 text-xs text-gray-500 dark:text-slate-400"
           data-event={entry.event}
         >
-          <span className="h-px flex-1 bg-gray-200 dark:bg-gray-700" />
+          <span className="h-px flex-1 bg-gray-200 dark:bg-slate-700" />
           <span className="whitespace-nowrap">
             {entry.event === "created" ? "Created" : "Opened"}{" "}
             <span className="font-medium">{entry.name}</span>
           </span>
-          <span className="h-px flex-1 bg-gray-200 dark:bg-gray-700" />
+          <span className="h-px flex-1 bg-gray-200 dark:bg-slate-700" />
         </div>
       );
     case "error":
@@ -162,7 +162,7 @@ export function ChatSidebar() {
         className={cx("qa-chat-list flex flex-1 flex-col gap-2 overflow-y-auto p-3")}
       >
         {chat.length === 0 ? (
-          <li className="qa-chat-empty text-sm text-gray-400 dark:text-gray-500">
+          <li className="qa-chat-empty text-sm text-gray-400 dark:text-slate-500">
             Say something to start writing.
           </li>
         ) : (

@@ -22,7 +22,7 @@ export function TapToStartGate() {
     // A labeled modal dialog: it owns the screen until the mic is granted, so
     // assistive tech announces it and traps focus on the one required control.
     <div
-      className="qa-tap-gate fixed inset-0 z-50 grid place-items-center bg-white/95 backdrop-blur-sm dark:bg-gray-950/95"
+      className="qa-tap-gate fixed inset-0 z-50 grid place-items-center bg-white/95 backdrop-blur-sm dark:bg-slate-900/95"
       role="dialog"
       aria-modal="true"
       aria-label="Start listening"
@@ -36,18 +36,18 @@ export function TapToStartGate() {
         // Focus the sole control on mount so a keyboard/AT user can start at once.
         autoFocus
         aria-busy={startQueued}
-        className="qa-tap-gate-button btn-3d flex flex-col items-center gap-4 rounded-2xl bg-white px-10 py-8 text-center dark:bg-gray-800"
+        className="qa-tap-gate-button btn flex flex-col items-center gap-4 rounded-2xl border border-gray-200 bg-white px-10 py-8 text-center dark:border-transparent dark:bg-slate-800"
       >
         <span
           aria-hidden
-          className="btn-3d grid h-24 w-24 place-items-center rounded-full bg-red-500 text-4xl text-white"
+          className="grid h-24 w-24 place-items-center rounded-full bg-red-500 text-4xl text-white"
         >
           ●
         </span>
-        <span className="text-lg font-medium text-gray-900 dark:text-gray-100">
+        <span className="text-lg font-medium text-gray-900 dark:text-slate-100">
           {startQueued ? "Starting…" : "Tap to start listening"}
         </span>
-        <span className="max-w-xs text-sm text-gray-500 dark:text-gray-400">
+        <span className="max-w-xs text-sm text-gray-500 dark:text-slate-400">
           Yammer will ask for microphone access, then listen continuously. Say
           "stop listening" to pause.
         </span>

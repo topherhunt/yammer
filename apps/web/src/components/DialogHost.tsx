@@ -96,7 +96,7 @@ function DialogFrame({
 
   return (
     <div
-      className="qa-dialog-backdrop fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      className="qa-dialog-backdrop fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 dark:bg-black/60"
       onClick={onClose}
     >
       <div
@@ -107,17 +107,17 @@ function DialogFrame({
         tabIndex={-1}
         className={cx(
           qa,
-          "qa-dialog w-full max-w-md rounded-xl bg-white p-4 shadow-xl outline-none dark:bg-gray-900",
+          "qa-dialog w-full max-w-md rounded-xl bg-white p-4 shadow-xl outline-none dark:bg-slate-800 dark:shadow-none",
         )}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-800 dark:text-gray-100">{title}</h2>
+          <h2 className="text-base font-semibold text-gray-800 dark:text-slate-100">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="qa-dialog-close btn-3d bg-gray-100 px-2 py-1 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+            className="qa-dialog-close btn bg-gray-100 px-2 py-1 text-gray-600 dark:bg-slate-700 dark:text-slate-300"
           >
             ✕
           </button>
@@ -129,7 +129,7 @@ function DialogFrame({
 }
 
 const itemClass =
-  "btn-3d w-full bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 dark:bg-gray-800 dark:text-gray-200";
+  "btn w-full bg-gray-100 px-3 py-2 text-left text-sm text-gray-700 dark:bg-slate-700 dark:text-slate-200";
 
 export function DialogHost() {
   const api = useStoreApi();
@@ -176,7 +176,7 @@ export function DialogHost() {
   if (openDialog === "help") {
     return (
       <DialogFrame key="help" title="Help" qa="qa-dialog-help" onClose={close}>
-        <div className="qa-help-body space-y-2 text-sm text-gray-600 dark:text-gray-300">
+        <div className="qa-help-body space-y-2 text-sm text-gray-600 dark:text-slate-300">
           <p>Speak naturally to write, edit, navigate, or research. What you say is interpreted as a command -- dictation is just one kind.</p>
           <p>Say an explicit phrase like "stop listening" to pause; say "Yammer, wake up" to resume. Every control here also works with mouse and keyboard.</p>
         </div>
@@ -191,7 +191,7 @@ export function DialogHost() {
       <DialogFrame key="settings" title="Settings" qa="qa-dialog-settings" onClose={close}>
         <div className="qa-settings-body flex flex-col gap-4 text-sm">
           <fieldset className="qa-settings-theme flex flex-col gap-2">
-            <legend className="font-medium text-gray-700 dark:text-gray-200">Theme</legend>
+            <legend className="font-medium text-gray-700 dark:text-slate-200">Theme</legend>
             <div className="flex gap-1">
               {THEMES.map((t) => (
                 <button
@@ -201,10 +201,10 @@ export function DialogHost() {
                   data-active={settings.theme === t.key}
                   aria-pressed={settings.theme === t.key}
                   className={cx(
-                    `qa-settings-theme-${t.key} btn-3d px-3 py-1.5 text-sm`,
+                    `qa-settings-theme-${t.key} btn px-3 py-1.5 text-sm`,
                     settings.theme === t.key
-                      ? "bg-blue-500 text-white"
-                      : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+                      ? "bg-blue-500 text-white dark:bg-blue-600"
+                      : "bg-gray-100 text-gray-600 dark:bg-slate-700 dark:text-slate-300",
                   )}
                 >
                   {t.label}
@@ -214,7 +214,7 @@ export function DialogHost() {
           </fieldset>
 
           <label className="qa-settings-sfx flex items-center justify-between gap-3">
-            <span className="font-medium text-gray-700 dark:text-gray-200">Sound effects</span>
+            <span className="font-medium text-gray-700 dark:text-slate-200">Sound effects</span>
             <input
               type="checkbox"
               className="qa-settings-sfx-input h-4 w-4"
@@ -224,36 +224,36 @@ export function DialogHost() {
           </label>
 
           <label className="qa-settings-silence flex items-center justify-between gap-3">
-            <span className="text-gray-700 dark:text-gray-200">Silence threshold (ms)</span>
+            <span className="text-gray-700 dark:text-slate-200">Silence threshold (ms)</span>
             <input
               type="number"
               min={0}
               step={50}
-              className="qa-settings-silence-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-gray-700 dark:bg-gray-800"
+              className="qa-settings-silence-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-slate-600 dark:bg-slate-900"
               value={settings.silenceThresholdMs}
               onChange={(e) => updateSettings({ silenceThresholdMs: e.target.valueAsNumber })}
             />
           </label>
 
           <label className="qa-settings-optimistic flex items-center justify-between gap-3">
-            <span className="text-gray-700 dark:text-gray-200">Optimistic-send delay (ms)</span>
+            <span className="text-gray-700 dark:text-slate-200">Optimistic-send delay (ms)</span>
             <input
               type="number"
               min={0}
               step={50}
-              className="qa-settings-optimistic-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-gray-700 dark:bg-gray-800"
+              className="qa-settings-optimistic-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-slate-600 dark:bg-slate-900"
               value={settings.optimisticSendMs}
               onChange={(e) => updateSettings({ optimisticSendMs: e.target.valueAsNumber })}
             />
           </label>
 
           <label className="qa-settings-compact flex items-center justify-between gap-3">
-            <span className="text-gray-700 dark:text-gray-200">Chat compaction threshold</span>
+            <span className="text-gray-700 dark:text-slate-200">Chat compaction threshold</span>
             <input
               type="number"
               min={1}
               step={1}
-              className="qa-settings-compact-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-gray-700 dark:bg-gray-800"
+              className="qa-settings-compact-input w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right dark:border-slate-600 dark:bg-slate-900"
               value={settings.chatCompactThreshold}
               onChange={(e) => updateSettings({ chatCompactThreshold: e.target.valueAsNumber })}
             />
@@ -273,10 +273,10 @@ export function DialogHost() {
               type="button"
               onClick={() => dispatch({ type: "open_dialog", dialog: "load", sort: s.key })}
               className={cx(
-                "qa-load-sort btn-3d px-2.5 py-1 text-xs",
+                "qa-load-sort btn px-2.5 py-1 text-xs",
                 loadSort === s.key
-                  ? "bg-blue-500 text-white"
-                  : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+                  ? "bg-blue-500 text-white dark:bg-blue-600"
+                  : "bg-gray-100 text-gray-600 dark:bg-slate-700 dark:text-slate-300",
               )}
               data-active={loadSort === s.key}
             >
@@ -322,14 +322,14 @@ export function DialogHost() {
               data-version-id={v.id}
             >
               <span className="min-w-0">
-                <span className="qa-history-summary text-gray-700 dark:text-gray-200">{v.summary}</span>
+                <span className="qa-history-summary text-gray-700 dark:text-slate-200">{v.summary}</span>
                 <span className="ml-2 text-xs text-gray-400">
                   v{v.seq} · {v.author} · {v.kind}
                 </span>
               </span>
               <button
                 type="button"
-                className="qa-history-restore btn-3d shrink-0 bg-gray-100 px-2.5 py-1 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                className="qa-history-restore btn shrink-0 bg-gray-100 px-2.5 py-1 text-xs text-gray-700 dark:bg-slate-700 dark:text-slate-200"
                 onClick={() => dispatch({ type: "restore_version", seq: v.seq })}
               >
                 Restore

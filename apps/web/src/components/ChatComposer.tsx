@@ -78,7 +78,7 @@ export function ChatComposer() {
   }, [value, showInterim]);
 
   return (
-    <div className="qa-composer border-t border-gray-200 px-3 py-2 dark:border-gray-800">
+    <div className="qa-composer border-t border-gray-200 px-3 py-2 dark:border-transparent">
       <div className="flex items-end gap-2">
         <textarea
           ref={taRef}
@@ -97,8 +97,8 @@ export function ChatComposer() {
           placeholder="Type a message, or just speak…"
           aria-label="Message"
           className={cx(
-            "qa-composer-input min-h-[2.5rem] flex-1 resize-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-blue-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100",
-            showInterim && "qa-composer-interim italic text-gray-400 dark:text-gray-500",
+            "qa-composer-input min-h-[2.5rem] flex-1 resize-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-blue-400 dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500",
+            showInterim && "qa-composer-interim italic text-gray-400 dark:text-slate-400",
           )}
         />
         <button
@@ -108,9 +108,9 @@ export function ChatComposer() {
           aria-label="Toggle microphone"
           style={micStyle}
           className={cx(
-            "qa-mic-button btn-3d relative grid h-10 w-10 shrink-0 place-items-center rounded-full text-white",
+            "qa-mic-button btn relative grid h-10 w-10 shrink-0 place-items-center rounded-full text-white",
             "transition-transform duration-75 ease-out will-change-transform",
-            isListening ? "bg-red-500" : "bg-gray-400 dark:bg-gray-600",
+            isListening ? "bg-red-500" : "bg-gray-400 dark:bg-slate-600",
             pulsing && "qa-mic-pulsing",
           )}
         >
@@ -123,7 +123,7 @@ export function ChatComposer() {
       <div
         role="status"
         aria-live="polite"
-        className="qa-listening-state mt-1 text-xs text-gray-500 dark:text-gray-400"
+        className="qa-listening-state mt-1 text-xs text-gray-500 dark:text-slate-400"
       >
         {busy
           ? "Working…"

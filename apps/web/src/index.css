@@ -7,37 +7,27 @@
    radial. Everything else is utility-first. */
 
 @layer components {
-  /* The standard app button: a raised, rounded, bordered 3D control -- lighter at
-     the top, darker inset at the bottom, with a drop shadow -- that presses in on
-     :active. Compose it with a background utility (e.g. bg-blue-500) for color and
-     a rounding utility (utilities win, so rounded-full stays round). No flat,
-     borderless buttons anywhere in the app. */
-  .btn-3d {
-    border-radius: 0.5rem;
-    border: 1px solid rgb(0 0 0 / 0.18);
-    background-image: linear-gradient(
-      to bottom,
-      rgb(255 255 255 / 0.22),
-      rgb(0 0 0 / 0.1)
-    );
-    box-shadow:
-      0 1px 2px rgb(0 0 0 / 0.22),
-      inset 0 1px 0 rgb(255 255 255 / 0.3),
-      inset 0 -2px 3px rgb(0 0 0 / 0.14);
-    transition:
-      transform 0.05s ease,
-      box-shadow 0.1s ease,
-      filter 0.1s ease;
+  /* The standard app button: flat and solid-filled (no gradient, border or
+     shadow). Compose it with a background utility for color and a rounding
+     utility to change the radius (utilities win, so rounded-full stays round).
+     Hover shifts the fill toward contrast: darker in light mode, lighter in dark. */
+  .btn {
+    border-radius: 0.375rem;
+    transition: filter 0.1s ease;
   }
-  .btn-3d:hover {
-    filter: brightness(1.05);
+  .btn:hover {
+    filter: brightness(0.95);
   }
-  .btn-3d:active {
-    box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.32);
-    transform: translateY(1px);
+  .dark .btn:hover {
+    filter: brightness(1.15);
   }
-  .dark .btn-3d {
-    border-color: rgb(255 255 255 / 0.16);
+  .btn:active,
+  .dark .btn:active {
+    filter: brightness(0.9);
+  }
+  .btn:focus-visible {
+    outline: 2px solid rgb(59 130 246);
+    outline-offset: 2px;
   }
 
   /* Each new chat entry grows from height 0 to its natural height over 300ms.
