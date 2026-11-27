@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { LlmResult } from "@yammer/shared";
+import type { LlmResult, LookupTools } from "@yammer/shared";
 
 // Mock the openai SDK so createLlmProvider never touches the network. The mocked
 // client records constructor options and lets each test stage a `create` result.
@@ -148,6 +148,7 @@ describe("createLlmProvider", () => {
 
   it("calls the Responses API with json_schema structured output and maps the result", async () => {
     createMock.mockResolvedValue({
+      output: [],
       output_text: JSON.stringify({
         chatMessage: "Scrolling.",
         actions: [{ type: "scroll", direction: "up" }],
@@ -180,10 +181,7 @@ describe("createLlmProvider", () => {
   });
 
   it("passes maxTokens through as max_output_tokens, and omits it when unset", async () => {
-    createMock.mockResolvedValue({
-      output_text: JSON.stringify({ actions: [] }),
-      usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } },
-    });
+    createMock.mockResolvedValue(emptyTurn);
     const provider = createLlmProvider({ apiKey: "k", model: "gpt-5.6-luna" });
 
     await provider.complete({ system: "s", messages: [], model: "gpt-5.6-luna", maxTokens: 600 });
@@ -195,15 +193,85 @@ describe("createLlmProvider", () => {
   });
 
   it("falls back to the config model when the request omits one", async () => {
-    createMock.mockResolvedValue({
-      output_text: JSON.stringify({ actions: [] }),
-      usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } },
-    });
+    createMock.mockResolvedValue(emptyTurn);
     const provider = createLlmProvider({ apiKey: "k", model: "gpt-5.6-luna" });
     await provider.complete({ system: "s", messages: [], model: "" });
     expect(createMock.mock.calls[0]![0].model).toBe("gpt-5.6-luna");
   });
+
+  it("offers no tools when the request has no lookups", async () => {
+    createMock.mockResolvedValue(emptyTurn);
+    const provider = createLlmProvider({ apiKey: "k", model: "gpt-5.6-luna" });
+    await provider.complete({ system: "s", messages: [], model: "" });
+    const params = createMock.mock.calls[0]![0];
+    expect(params).not.toHaveProperty("tools");
+    expect(params).not.toHaveProperty("tool_choice");
+  });
+
+  it("runs a function call, chains the next round off the previous response, and sums usage", async () => {
+    createMock
+      .mockResolvedValueOnce(functionCallResponse("resp_1", "call_1"))
+      .mockResolvedValueOnce({ ...emptyTurn, output_text: JSON.stringify({ actions: [{ type: "undo" }] }) });
+    const provider = createLlmProvider({ apiKey: "k", model: "gpt-5.6-luna" });
+    const lk = lookups(3);
+
+    const result = await provider.complete({ system: "SYS", messages: [{ role: "user", content: "open it" }], model: "", lookups: lk });
+
+    expect(lk.calls).toEqual([{ name: "list_documents", input: {} }]);
+    const first = createMock.mock.calls[0]![0];
+    expect(first.tools).toEqual([
+      { type: "function", name: "list_documents", description: "List docs.", parameters: { type: "object", properties: {} }, strict: false },
+    ]);
+    expect(first.parallel_tool_calls).toBe(false);
+    expect(first.tool_choice).toBe("auto");
+    const second = createMock.mock.calls[1]![0];
+    expect(second.previous_response_id).toBe("resp_1");
+    expect(second.instructions).toBe("SYS");
+    expect(second.input).toEqual([{ type: "function_call_output", call_id: "call_1", output: 'doc-1 "Woodchucks"' }]);
+    expect(result.actions).toEqual([{ type: "undo" }]);
+    expect(result.usage.inputTokens).toBe(2);
+    expect(result.usage.outputTokens).toBe(2);
+  });
+
+  it("sets tool_choice none once maxCalls lookups have run, and fails a call made after that", async () => {
+    createMock
+      .mockResolvedValueOnce(functionCallResponse("resp_1", "call_1"))
+      .mockResolvedValueOnce(functionCallResponse("resp_2", "call_2"));
+    const provider = createLlmProvider({ apiKey: "k", model: "gpt-5.6-luna" });
+    await expect(provider.complete({ system: "s", messages: [], model: "", lookups: lookups(1) })).rejects.toThrow(
+      /list_documents, which was not offered/,
+    );
+    expect(createMock.mock.calls[1]![0].tool_choice).toBe("none");
+  });
 });
+
+const emptyTurn = {
+  output: [],
+  output_text: JSON.stringify({ actions: [] }),
+  usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } },
+};
+
+function functionCallResponse(id: string, callId: string) {
+  return {
+    id,
+    output: [{ type: "function_call", call_id: callId, name: "list_documents", arguments: "{}" }],
+    output_text: "",
+    usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } },
+  };
+}
+
+function lookups(maxCalls: number): LookupTools & { calls: Array<{ name: string; input: unknown }> } {
+  const calls: Array<{ name: string; input: unknown }> = [];
+  return {
+    calls,
+    maxCalls,
+    tools: [{ name: "list_documents", description: "List docs.", inputSchema: { type: "object", properties: {} } }],
+    async run(name, input) {
+      calls.push({ name, input });
+      return 'doc-1 "Woodchucks"';
+    },
+  };
+}
 
 describe("yammerTurnJsonSchema", () => {
   it("pins the { chatMessage?, actions[] } envelope with actions required", () => {

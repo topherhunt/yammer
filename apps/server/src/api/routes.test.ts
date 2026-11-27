@@ -7,7 +7,7 @@ import type {
   Version,
 } from "@yammer/shared";
 import { initialState } from "@yammer/shared";
-import { assembleContext } from "@yammer/core";
+import { assembleContext, createVersion } from "@yammer/core";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../app";
 import { documents, versions } from "../db/schema";
@@ -107,6 +107,7 @@ interface DiagnosticsOut {
     timeline: {
       kind: string;
       rebuild?: unknown;
+      lookups?: unknown;
       documentVersionSeq?: number | null;
       chatAdded?: unknown;
       systemPromptHash?: string;
@@ -426,6 +427,80 @@ describe("POST /api/turn (thin relay)", () => {
     const events = sseEvents(await res.text());
     expect(events.at(-1)).toEqual({ type: "error", message: "FakeLlm has no more canned results." });
     expect((await repos.turns.get(user.id, "t1"))!.error).toBe("FakeLlm has no more canned results.");
+  });
+
+  it("offers list_documents, which returns the user's documents with their openings, and logs each call", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const chucks = await repos.documents.create(user.id, { name: "Chucks" });
+    const v1 = createVersion({
+      id: "v-chucks",
+      createdAt: new Date().toISOString(),
+      documentId: chucks.id,
+      parent: (await repos.versions.listForDocument(user.id, chucks.id))[0]!,
+      author: "user",
+      kind: "edit",
+      newText: "How much wood\n\nwould a woodchuck chuck?",
+      summary: "typed",
+    });
+    await repos.versions.append(user.id, v1);
+    const other = await seedUser(repos);
+    await repos.documents.create(other.id, { name: "Not yours" });
+    const llm = new FakeLlm([llmResult([{ type: "load_document", documentId: chucks.id }])]);
+    llm.lookupsToRun = [{ name: "list_documents", input: {} }];
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { transcript: "open the woodchuck one" }),
+    });
+    expect(res.status).toBe(200);
+
+    expect(llm.requests[0]!.lookups!.tools.map((t) => t.name)).toEqual(["list_documents"]);
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.lookups).toHaveLength(1);
+    expect(turn.lookups[0]!.name).toBe("list_documents");
+    expect(turn.lookups[0]!.input).toEqual({});
+    expect(turn.lookups[0]!.result).toContain(`id ${chucks.id} | "Chucks"`);
+    expect(turn.lookups[0]!.result).toContain("opens: How much wood would a woodchuck chuck?");
+    expect(turn.lookups[0]!.result).not.toContain("Not yours");
+  });
+
+  it("streams a status event before a lookup runs, and logs the lookup when the turn then fails", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const llm = new FakeLlm([]); // drained: fails after the lookup
+    llm.lookupsToRun = [{ name: "list_documents", input: {} }];
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: { ...jsonHeaders(user.id), accept: "text/event-stream" },
+      body: turnBody(null),
+    });
+    const events = sseEvents(await res.text());
+    expect(events[0]).toEqual({ type: "status", text: "Looking at your documents…" });
+    expect(events.at(-1)!.type).toBe("error");
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.error).toMatch(/no more canned results/);
+    expect(turn.lookups).toEqual([{ name: "list_documents", input: {}, result: "The user has no documents." }]);
+  });
+
+  it("fails the turn when the model calls an unknown lookup", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const llm = new FakeLlm([llmResult([])]);
+    llm.lookupsToRun = [{ name: "delete_everything", input: {} }];
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null),
+    });
+    expect(res.status).toBe(502);
+    expect((await repos.turns.get(user.id, "t1"))!.error).toBe("Unknown lookup tool delete_everything");
   });
 
   it("rejects a malformed context ({}) with 400 -- before any LLM call, not a 500", async () => {
@@ -1293,16 +1368,20 @@ describe("export + diagnostics", () => {
     const search = new FakeSearch([{ title: "T", url: "https://ex.com/a", snippet: "s", content: "PAGE-TEXT" }]);
     const app = buildApp({ repos, llm, search });
 
+    llm.lookupsToRun = [{ name: "list_documents", input: {} }];
     await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
       body: turnBody(head, { context: ctx(chat1), documentVersionId: "v-1" }),
     });
+    // The timeline sorts by millisecond timestamps; keep the three rows from tying.
+    await new Promise((r) => setTimeout(r, 2));
     await app.request("/api/research", {
       method: "POST",
       headers: jsonHeaders(user.id),
       body: JSON.stringify({ queries: ["q"], sessionId: SESSION, turnId: "t1" }),
     });
+    await new Promise((r) => setTimeout(r, 2));
     await app.request("/api/turn", {
       method: "POST",
       headers: jsonHeaders(user.id),
@@ -1323,7 +1402,11 @@ describe("export + diagnostics", () => {
     const [t1, research, t2] = timeline;
     expect(t1!.rebuild).toEqual({ verified: true });
     expect(t1!.documentVersionSeq).toBe(1);
+    expect(t1!.lookups).toEqual([
+      { name: "list_documents", input: {}, result: expect.stringContaining(`id ${doc.id} | "Doc"`) },
+    ]);
     expect(t2!.rebuild).toEqual({ verified: true });
+    expect(t2!.lookups).toEqual([]);
     expect(t2!.chatAdded).toEqual(chat2.slice(1));
     expect(research!.note).toBe("a note");
     expect(research!.trace).toEqual({

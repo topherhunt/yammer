@@ -353,6 +353,9 @@ export function applyAction(
       };
     }
 
+    case "continue":
+      return { state, effects: [{ type: "continue_turn", reason: "continue" }] };
+
     case "undo": {
       if (!state.activeDocument) {
         return errorResult(state, ctx, "No document is open to undo.");

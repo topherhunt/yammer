@@ -76,6 +76,23 @@ describe("DocumentsRepo", () => {
     expect(byUpdated[0]!.name).toBe("Beta2");
   });
 
+  it("lists only the user's documents, each with the first chars of its CURRENT text", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const chucks = await repos.documents.create(user.id, { name: "Chucks" });
+    await repos.versions.append(user.id, await nextVersion(repos, user.id, chucks.id, "How much wood would a woodchuck chuck"));
+    await repos.documents.create(user.id, { name: "Blank" });
+    const other = await seedUser(repos);
+    await repos.documents.create(other.id, { name: "Theirs" });
+
+    const listed = await repos.documents.listWithOpenings(user.id, 12);
+    expect(listed.map((d) => [d.name, d.opening]).sort()).toEqual([
+      ["Blank", ""],
+      ["Chucks", "How much woo"],
+    ]);
+    expect(listed.find((d) => d.name === "Chucks")!.id).toBe(chucks.id);
+  });
+
   it("finds a document by name and renames it", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
@@ -239,6 +256,7 @@ function newTurn(overrides: Partial<NewTurn> & { id: string; sessionId: string }
     createdAt: "2026-01-01T00:00:00.000Z",
     transcript: "hello",
     sttMeta: null,
+    lookups: [],
     context: {
       document: null,
       visible: null,

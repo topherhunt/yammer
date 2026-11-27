@@ -108,7 +108,10 @@ export class FetchApiClient implements ApiClient {
         raw?: unknown;
         message?: string;
       };
-      if (evt.type === "chat") cb.onChat(evt.text ?? "");
+      if (evt.type === "status") {
+        if (evt.text === undefined) throw new ApiError("turn stream sent a status with no text", 502);
+        cb.onStatus(evt.text);
+      } else if (evt.type === "chat") cb.onChat(evt.text ?? "");
       else if (evt.type === "action") cb.onAction(evt.action);
       else if (evt.type === "done") {
         final = {
@@ -164,9 +167,14 @@ export class FetchApiClient implements ApiClient {
       "/api/documents",
     );
     if (byName) {
-      const match = documents.find((d) => d.name === byName);
-      if (!match) throw new Error(`No document named "${byName}".`);
-      return match.id;
+      // Spoken names carry no reliable casing, so case is the only thing ignored.
+      const wanted = byName.toLowerCase();
+      const matches = documents.filter((d) => d.name.toLowerCase() === wanted);
+      if (matches.length === 0) throw new Error(`No document named "${byName}".`);
+      if (matches.length > 1) {
+        throw new Error(`${matches.length} documents are named "${byName}"; open one by its id.`);
+      }
+      return matches[0]!.id;
     }
     if (byDate) {
       // Match a document created or updated on the given date (ISO prefix).

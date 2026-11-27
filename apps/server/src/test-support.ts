@@ -71,6 +71,8 @@ export function authHeaders(userId: string): Record<string, string> {
 export class FakeLlm implements LlmProvider {
   private queue: LlmResult[];
   public readonly requests: LlmRequest[] = [];
+  /** Lookups the next call makes through req.lookups before it answers. */
+  public lookupsToRun: Array<{ name: string; input: unknown }> = [];
 
   constructor(results: LlmResult[] = []) {
     this.queue = [...results];
@@ -78,6 +80,10 @@ export class FakeLlm implements LlmProvider {
 
   async complete(req: LlmRequest): Promise<LlmResult> {
     this.requests.push(req);
+    for (const { name, input } of this.lookupsToRun.splice(0)) {
+      if (!req.lookups) throw new Error("FakeLlm: lookupsToRun set but the request offers no lookups");
+      await req.lookups.run(name, input);
+    }
     const next = this.queue.shift();
     if (!next) throw new Error("FakeLlm has no more canned results.");
     return next;

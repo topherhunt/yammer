@@ -16,7 +16,7 @@ import type {
   Version,
 } from "@yammer/shared";
 import type { Sfx } from "../voice/interfaces";
-import { initialState, READ_VERSION_CONTINUE_CUE } from "@yammer/shared";
+import { CONTINUE_CUE, initialState, READ_VERSION_CONTINUE_CUE } from "@yammer/shared";
 import {
   applyAction,
   applyTurn,
@@ -44,10 +44,16 @@ export type SttPhase = "idle" | "finalizing" | "sending";
 const MAX_TURN_ATTEMPTS = 3;
 /** Linear backoff base between turn retries (multiplied by the attempt number). */
 const TURN_RETRY_DELAY_MS = 400;
-/** Internal transcript that re-invokes the model after research completes, so it acts
- * on the findings (which now sit in the conversation) instead of stopping. */
-const RESEARCH_CONTINUE_CUE =
-  "(The web research you requested is complete and its findings are in the conversation above. Now fulfill my ORIGINAL request using those findings -- e.g. write what I asked for. Do not search again.)";
+/** Why the model runs again without the user speaking, and what it is told. */
+type FollowUpReason = "research" | "read_version" | "continue";
+const FOLLOW_UP_CUES: Record<FollowUpReason, string> = {
+  research:
+    "(The web research you requested is complete and its findings are in the conversation above. Now fulfill my ORIGINAL request using those findings -- e.g. write what I asked for. Do not search again.)",
+  read_version: READ_VERSION_CONTINUE_CUE,
+  continue: CONTINUE_CUE,
+};
+/** Follow-up turns one spoken command may chain before the loop stops and says so. */
+const MAX_FOLLOW_UPS = 4;
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -235,12 +241,17 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       reportClientDebug("error", { message });
     }
 
-    /** Run a fire-and-forget async effect, surfacing any rejection instead of
-     * letting it vanish into an unhandled promise. */
+    const effectWork = new Set<Promise<void>>();
+    /** Run an async effect without blocking the turn that caused it, surfacing any
+     * rejection. Tracked in effectWork so the next turn waits for it (a document load
+     * must land before the model looks again). */
     function runGuarded(label: string, work: () => Promise<void>): void {
-      void work().catch((err) => {
-        surfaceError(`${label} failed: ${errMessage(err)}`);
-      });
+      const p = work()
+        .catch((err) => {
+          surfaceError(`${label} failed: ${errMessage(err)}`);
+        })
+        .finally(() => effectWork.delete(p));
+      effectWork.add(p);
     }
 
     // -- Durable, ordered version persistence -------------------------------
@@ -497,17 +508,8 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         set({ researching: false });
       }
       // Re-invoke the model so it ACTS on the findings (writes the thing the user
-      // asked for) instead of leaving the note sitting in the chat. One-shot: a
-      // continuation never itself auto-continues, so research can't loop.
-      if (!continuationInFlight) {
-        continuationInFlight = true;
-        try {
-          const anchorId = get().app.chat.at(-1)?.id ?? "";
-          await runTurn(RESEARCH_CONTINUE_CUE, new Set(), anchorId, 0);
-        } finally {
-          continuationInFlight = false;
-        }
-      }
+      // asked for) instead of leaving the note sitting in the chat.
+      requestFollowUp("research");
     }
 
     async function handleExport(
@@ -605,12 +607,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             }
             break;
           case "continue_turn":
-            // Queued, not run here: this fires mid-turn, and turns never overlap.
-            // One-shot: a follow-up that reads again does not chain another.
-            if (!inReadContinuation) {
-              readContinuationPending = true;
-              kickTurns();
-            }
+            requestFollowUp(effect.reason);
             break;
           case "scroll_to":
             set({
@@ -732,12 +729,24 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
     // during an in-flight turn simply wait for the next coalesced batch.
     const pendingUtterances: PendingUtterance[] = [];
     let processingTurns = false;
-    // Guards the post-research auto-continue against looping (a continuation turn
-    // that itself researches must not spawn another continuation).
-    let continuationInFlight = false;
-    // The read_version follow-up turn (see the continue_turn effect).
-    let readContinuationPending = false;
-    let inReadContinuation = false;
+    // A follow-up turn the model asked for (continue_turn effect, research), and how
+    // many the current spoken command has run.
+    let pendingFollowUp: FollowUpReason | null = null;
+    let followUpsUsed = 0;
+
+    /** Queue a follow-up turn. Not run here: this fires mid-turn (or mid-effect), and
+     * turns never overlap. Several requests from one turn make one follow-up, cued by
+     * the most specific reason. */
+    function requestFollowUp(reason: FollowUpReason): void {
+      if (followUpsUsed >= MAX_FOLLOW_UPS) {
+        surfaceError(
+          `Stopped after ${MAX_FOLLOW_UPS} automatic follow-up steps. Say what to do next.`,
+        );
+        return;
+      }
+      if (pendingFollowUp === null || pendingFollowUp === "continue") pendingFollowUp = reason;
+      kickTurns();
+    }
 
     // -- Keyboard-edit grouping --------------------------------------------
     // Direct keyboard edits update the live text instantly (setDocumentText) but are
@@ -781,20 +790,22 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
 
     async function processTurns(): Promise<void> {
       try {
-        while (pendingUtterances.length > 0 || readContinuationPending) {
+        for (;;) {
+          // A turn must see what earlier turns' effects (a document load, research)
+          // leave behind, so it waits for them.
+          while (effectWork.size > 0) await Promise.all(effectWork);
           // The follow-up finishes the request already made, so it runs before
           // anything spoken meanwhile.
-          if (readContinuationPending) {
-            readContinuationPending = false;
-            inReadContinuation = true;
-            try {
-              const anchorId = get().app.chat.at(-1)?.id ?? "";
-              await runTurn(READ_VERSION_CONTINUE_CUE, new Set(), anchorId);
-            } finally {
-              inReadContinuation = false;
-            }
+          if (pendingFollowUp !== null) {
+            const cue = FOLLOW_UP_CUES[pendingFollowUp];
+            pendingFollowUp = null;
+            followUpsUsed += 1;
+            const anchorId = get().app.chat.at(-1)?.id ?? "";
+            await runTurn(cue, new Set(), anchorId);
             continue;
           }
+          if (pendingUtterances.length === 0) break;
+          followUpsUsed = 0;
           const batch = pendingUtterances.splice(0, pendingUtterances.length);
           const combined = batch.map((u) => u.text).join("\n");
           const batchIds = new Set(batch.map((u) => u.id));
@@ -916,6 +927,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
               // malformed action is skipped + surfaced; valid ones stand (each its own
               // append-only version). The message streams BEFORE its actions.
               result = await deps.api.turnStreaming!(turnReq, {
+                onStatus: (status) => pushEntry({ kind: "thinking", id: newId(), at: now(), status }),
                 onChat: showStreamingChat,
                 onAction: (raw) => {
                   streamedActionEvents += 1;

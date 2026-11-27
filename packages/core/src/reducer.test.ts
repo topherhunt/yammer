@@ -196,6 +196,16 @@ describe("restore_fragment", () => {
   });
 });
 
+describe("continue", () => {
+  it("leaves the state untouched and asks the edge for a follow-up turn, with or without a document", () => {
+    for (const s of [docState("text"), initialState()]) {
+      const { state, effects } = applyAction(s, { type: "continue" }, makeCtx("ai"));
+      expect(state).toBe(s);
+      expect(effects).toEqual([{ type: "continue_turn", reason: "continue" }]);
+    }
+  });
+});
+
 describe("read_version", () => {
   it("loads an older version's full text into context for patching", () => {
     const c = makeCtx("ai");

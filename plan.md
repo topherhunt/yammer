@@ -78,7 +78,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
       └────────────────────────┘        └──────────────────────────────┘
 ```
 
-**Turn architecture: client-authoritative reducer, thin relay server (decided).** The browser holds `AppState` and is the single place the reducer runs -- for both LLM turns and direct mouse/keyboard edits, which the app requires anyway, so there is exactly one reducer path and no double-apply risk. Each turn: the client assembles `SituationalContext` (via `@yammer/core`), POSTs `{transcript, context, documentId?}`; the server relays to the LLM and returns the raw `{chatMessage, actions, usage, raw}` (logging a diagnostic `Turn` row for an owned document); the client validates with `parseLlmResponse`, applies via `applyTurn`, executes effects, and persists each resulting version through the idempotent, seq-checked `POST /api/documents/:id/versions` endpoint. The server stays authoritative for seq numbering (enforced at append) so a stale/forged client can't corrupt history. Durability against lost work comes from awaited idempotent persistence (versions carry full snapshots + client UUIDs, so retries are safe).
+**Turn architecture: client-authoritative reducer, thin relay server (decided).** The browser holds `AppState` and is the single place the reducer runs -- for both LLM turns and direct mouse/keyboard edits, which the app requires anyway, so there is exactly one reducer path and no double-apply risk. Each turn: the client assembles `SituationalContext` (via `@yammer/core`), POSTs `{transcript, context, documentId?}`; the server relays to the LLM, answering any read-only lookups the model calls along the way (§6), and returns the raw `{chatMessage, actions, usage, raw}` (logging a diagnostic `Turn` row, lookups included, for an owned document); the client validates with `parseLlmResponse`, applies via `applyTurn`, executes effects, and persists each resulting version through the idempotent, seq-checked `POST /api/documents/:id/versions` endpoint. The server stays authoritative for seq numbering (enforced at append) so a stale/forged client can't corrupt history. Durability against lost work comes from awaited idempotent persistence (versions carry full snapshots + client UUIDs, so retries are safe).
 
 **The `packages/core` module is the star.** It contains, as pure functions with no I/O:
 - the Action type definitions + Zod schema (the contract),
@@ -168,12 +168,14 @@ interface LlmProvider {
   complete(req: {
     system: string;
     messages: ChatMessage[];
-    schema: JSONSchema;      // forces structured { chatMessage?, actions[] }
     model: string;
+    lookups?: { tools: LookupTool[]; maxCalls: number; run(name, input): Promise<string> };
   }): Promise<{ chatMessage?: string; actions: unknown[]; usage: Usage }>;
 }
 ```
-Default implementation targets the **Anthropic Messages API** (Claude Haiku 5.5, raw `fetch`), with the envelope returned as the input of one forced tool call; the OpenAI Responses adapter (JSON-schema structured output) sits behind the same interface. Either way the model returns a **deterministic, validatable envelope every turn**, never free-form tool use.
+Default implementation targets the **Anthropic Messages API** (Claude Haiku 5.5, raw `fetch`); the OpenAI Responses adapter sits behind the same interface. A turn may take several tool calls: first any number (up to `maxCalls`, currently 3) of **read-only lookups** the server runs and answers mid-request (`list_documents`, in `apps/server/src/api/lookups.ts`), then the **envelope** `{ chatMessage?, actions[] }` as the input of the `yammer_turn` tool. Lookups only read; every change is still an Action applied by the client reducer. Each lookup and its result is logged on the `Turn` row and shown in chat as a status line ("Looking at your documents…").
+
+**Steps across turns (`continue`).** A command whose next step depends on an earlier one landing ("open X and then add Y") ends its turn with a `continue` action; once the turn's actions and their async effects (a document load, research) have finished, the store runs a follow-up turn with an internal cue. `read_version` and research use the same follow-up queue. At most `MAX_FOLLOW_UPS` (4) follow-ups per spoken command, then the chat says it stopped.
 
 ### System prompt (assembled per turn)
 - Role + editing philosophy: **maximally preserve the speaker's exact voice and wording; only reword when explicitly asked.**
@@ -321,7 +323,8 @@ Designed so **as much as possible is unit-tested** (your explicit requirement), 
 Rationale:
 - **Quality held, latency halved.** Latency is what a voice user feels on every turn; Haiku answers about twice as fast with no measured loss in action accuracy.
 - **One model for dev and prod** keeps parity (the reason Luna/Terra were paired) without a pricier prod tier. If prod quality ever needs more, Sonnet 5.5 is a config flip (`LLM_MODEL`).
-- **Envelope via one forced tool call** (`yammer_turn`), not strict JSON output: strict schemas must close every object, and the per-action union is deliberately open (the caller's Zod validation is the gate). The tool's streamed `input_json_delta` fragments are the envelope JSON, so turn streaming works unchanged. A forced tool skips thinking; `output_config.effort` defaults to `low` (`LLM_REASONING_EFFORT`).
+- **Envelope via the `yammer_turn` tool**, not strict JSON output: strict schemas must close every object, and the per-action union is deliberately open (the caller's Zod validation is the gate). The tool's streamed `input_json_delta` fragments are the envelope JSON, so turn streaming works unchanged. While lookups remain, `tool_choice` is `any` with parallel tool use off (one call per round, so a lookup's result is seen before the envelope is written); after the cap it forces `yammer_turn`. Neither mode allows thinking; `output_config.effort` defaults to `low` (`LLM_REASONING_EFFORT`).
+- **`tool_choice: any` traps (measured on the live eval).** Haiku sometimes calls an action as if it were a tool (`edit_text`); the adapter answers with an error `tool_result` and forces `yammer_turn` next round. Offering tools also shifted choices: "undo the last three" went to `restore_version` in ~11% of samples (80/90) vs 0/70 when forced, cured by an explicit undo rule in the prompt. Tool order matters a lot -- listing `yammer_turn` first dropped that case to 7/30 -- so the lookups stay first.
 - **Input-heavy, output-light usage** (full document in, small Action JSON out): the system prompt is cached (`cache_control`), so turns during a session read it at 0.1x.
 - **OpenAI stays for STT** (`gpt-realtime-whisper`), and the OpenAI LLM adapter remains selectable: any non-`claude-*` `LLM_MODEL` routes to it.
 - **Caveat to watch:** the large-document edit-accuracy eval is still unwritten; run it before trusting Haiku on very long documents.
@@ -425,7 +428,7 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 ### Follow-ups from the tenth browser test (turn-502, research follow-through, grace)
 
 - **Turn 502 "missing actions array" -- FIXED (root cause).** The intent-discernment prompt made the model reply CHAT-ONLY (just `{chatMessage}`, no `actions`), and the OpenAI adapter THREW on a missing actions array -> 502 -> "failed after 3 attempts". A missing/!array `actions` is now treated as `[]` (a valid chat-only turn), never a failure. This was breaking ordinary "just replying" turns.
-- **Research was a dead-end -- FIXED (auto-continue).** The model emitted `research`, the note landed in the chat, but nothing re-invoked the model to USE it. Now after the digest, the store runs a ONE-SHOT continuation turn (internal cue, no user bubble, loop-guarded) so the model acts on the findings (writes the limerick). Prompt updated to tell the model research is two-step. Tested.
+- **Research was a dead-end -- FIXED (auto-continue).** The model emitted `research`, the note landed in the chat, but nothing re-invoked the model to USE it. Now after the digest, the store queues a follow-up turn (internal cue, no user bubble; the `continue` step loop in §6) so the model acts on the findings (writes the limerick). Prompt updated to tell the model research is two-step. Tested.
 - **Research spinner -- ADDED.** `researching` flag keeps a spinner on the latest entry while the pipeline (which outlives the turn) runs; the continuation turn's `workingAnchorId` continues it.
 - **Research result now logged.** `debugLog("research", {stage:"done", note})` -- the digested note was previously only in the sidebar (the gap the user flagged). Now the debug file is complete.
 - **Grace window explained + cut.** redemption (1500ms silence) and `optimisticSendMs` (barge-in cancel window) are DIFFERENT; total was 1500+400. Coalescing makes the grace mostly redundant, so lowered to 200ms. Net send delay ~= 1500 + ~200 = ~1700ms.

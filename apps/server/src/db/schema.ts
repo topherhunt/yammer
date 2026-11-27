@@ -102,6 +102,7 @@ export const turns = sqliteTable("turns", {
   envelopeSchemaHash: text("envelope_schema_hash").notNull(),
   userMessageHash: text("user_message_hash").notNull(),
   llmModel: text("llm_model").notNull(),
+  lookups: json("lookups").notNull().$type<LookupCall[]>(),
   llmRawResponse: json("llm_raw_response"),
   chatMessage: text("chat_message"),
   actions: json("actions").$type<unknown[]>(),
@@ -135,6 +136,13 @@ export const researchRuns = sqliteTable("research_runs", {
 
 /** One chat line as the model saw it. */
 export type ChatLine = { role: string; text: string };
+
+/** One read-only tool call the model made mid-turn, and the text it got back. */
+export interface LookupCall {
+  name: string;
+  input: unknown;
+  result: string;
+}
 
 /** What a research run searched and read (URLs and sizes only, never page text). */
 export interface ResearchTrace {

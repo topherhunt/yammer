@@ -7,7 +7,7 @@
 import type { Version } from "@yammer/shared";
 import { rebuildContext } from "@yammer/core";
 import type { Repos, ResearchRun, Turn } from "../db/repos";
-import type { ChatLine } from "../db/schema";
+import type { ChatLine, LookupCall } from "../db/schema";
 import { renderUserMessage } from "./prompt";
 import { sha256 } from "./turn-log";
 
@@ -15,7 +15,8 @@ export const DIAGNOSTICS_FORMAT = "yammer-diagnostics/2";
 
 const HOW_TO_READ = [
   "sessions[].timeline is every LLM turn and research run of a session (one page load), oldest first.",
-  "What the model saw on a turn = systemPrompts[turn.systemPromptHash] as the system prompt, systemPrompts[turn.envelopeSchemaHash] as the forced tool's input schema, and a user message rendered from: turn.context (dialog, panel, listening, cursor, chatSummary) + the document text of version turn.documentVersionSeq (in `versions`, numbered by line) + the edit-history list of versions v0..that seq + the chat (the previous turn's chat, first chatKeep lines, then chatAdded) + the opened version (turn.context.openedVersionSeq) + turn.transcript.",
+  "What the model saw on a turn = systemPrompts[turn.systemPromptHash] as the system prompt, systemPrompts[turn.envelopeSchemaHash] as the yammer_turn tool's input schema, and a user message rendered from: turn.context (dialog, panel, listening, cursor, chatSummary) + the document text of version turn.documentVersionSeq (in `versions`, numbered by line) + the edit-history list of versions v0..that seq + the chat (the previous turn's chat, first chatKeep lines, then chatAdded) + the opened version (turn.context.openedVersionSeq) + turn.transcript.",
+  "turn.lookups lists, in order, the read-only tools the model called after that user message and before it answered; each result is exactly the text it got back. Their definitions are LOOKUP_TOOLS in apps/server/src/api/lookups.ts.",
   "turn.rebuild.verified = true means the server re-rendered that user message from stored data and it hashes identically to what was sent. Anything else (false, or an error) means the rebuild is NOT what the model saw.",
   "turn.response is the model's raw answer (actions are unvalidated). llmRawResponse is included only when the turn did not apply cleanly. turn.outcome is what the client did with each action, by position: applied, rejected by the reducer (error), or invalid (failed the schema). A missing outcome means the client never reported one (e.g. the tab closed).",
   "Research runs store result URLs and page sizes, never page text; the digested note is what the model later saw.",
@@ -37,6 +38,7 @@ interface TurnEntry {
   systemPromptHash: string;
   envelopeSchemaHash: string;
   rebuild: { verified: boolean } | { error: string };
+  lookups: LookupCall[];
   response: {
     chatMessage: string | null;
     actions: unknown[] | null;
@@ -189,6 +191,7 @@ function turnEntry(
     systemPromptHash: t.systemPromptHash,
     envelopeSchemaHash: t.envelopeSchemaHash,
     rebuild,
+    lookups: t.lookups,
     response: {
       chatMessage: t.chatMessage,
       actions: t.actions,

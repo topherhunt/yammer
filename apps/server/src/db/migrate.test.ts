@@ -16,10 +16,11 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    expect(all.map((m) => m.name)).toEqual(["0000_init.sql"]);
+    const names = ["0000_init.sql", "0001_turn_lookups.sql"];
+    expect(all.map((m) => m.name)).toEqual(names);
 
-    expect(applyMigrations(sqlite, all)).toEqual(["0000_init.sql"]);
-    expect(recorded(sqlite)).toEqual(["0000_init.sql"]);
+    expect(applyMigrations(sqlite, all)).toEqual(names);
+    expect(recorded(sqlite)).toEqual(names);
     expect(tableNames(sqlite)).toEqual([
       "documents",
       "prompt_texts",
@@ -30,6 +31,18 @@ describe("applyMigrations", () => {
       "versions",
     ]);
     expect(applyMigrations(sqlite, all)).toEqual([]);
+  });
+
+  it("gives turns logged before 0001 an empty lookups list", () => {
+    const sqlite = openSqlite(":memory:");
+    const [init, lookups] = readMigrations();
+    applyMigrations(sqlite, [init!]);
+    sqlite.exec(`INSERT INTO "users" ("id", "google_sub", "email", "name", "created_at", "settings") VALUES ('u', 'g', 'e', 'n', 'c', '{}')`);
+    sqlite.exec(
+      `INSERT INTO "turns" ("id", "user_id", "session_id", "created_at", "transcript", "context", "chat_keep", "chat_added", "system_prompt_hash", "envelope_schema_hash", "user_message_hash", "llm_model") VALUES ('t', 'u', 's', 'c', 'hi', '{}', 0, '[]', 'h', 'h', 'h', 'm')`,
+    );
+    applyMigrations(sqlite, [init!, lookups!]);
+    expect(sqlite.prepare(`SELECT "lookups" FROM "turns"`).get()).toEqual({ lookups: "[]" });
   });
 
   it("applies only the migrations added since the last run", () => {

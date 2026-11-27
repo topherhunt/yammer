@@ -22,6 +22,23 @@ export interface LlmMessage {
   content: string;
 }
 
+/** A read-only tool the model may call mid-turn (e.g. list_documents). */
+export interface LookupTool {
+  name: string;
+  description: string;
+  /** JSON Schema of the tool's input. */
+  inputSchema: Record<string, unknown>;
+}
+
+/** Lookups offered on one turn. The provider calls `run` for each call the model
+ * makes, feeds the returned text back, and loops until the model returns the turn;
+ * after `maxCalls` lookups it forces the turn. A throw from `run` fails the turn. */
+export interface LookupTools {
+  tools: LookupTool[];
+  maxCalls: number;
+  run(name: string, input: unknown): Promise<string>;
+}
+
 export interface LlmRequest {
   system: string;
   messages: LlmMessage[];
@@ -33,14 +50,17 @@ export interface LlmRequest {
    * ceiling it projects, so a single case can never overshoot the cost cap.
    */
   maxTokens?: number;
+  lookups?: LookupTools;
 }
 
 export interface LlmResult {
   chatMessage?: string;
   /** Unvalidated actions; the caller validates against actionSchema. */
   actions: unknown[];
+  /** Summed over every model call of the turn, lookup rounds included. */
   usage: Usage;
-  /** The full raw provider response, persisted to the diagnostic log. */
+  /** The raw provider response that carried the turn, persisted to the diagnostic
+   * log. Lookup rounds are not in it; the caller records those itself (it runs them). */
   raw: unknown;
 }
 

@@ -1,12 +1,20 @@
 // Anthropic (Claude) adapter for the frozen @yammer/shared LlmProvider interface,
 // over the raw Messages API with fetch (no SDK). The turn envelope arrives as the
-// input of ONE forced tool call, `yammer_turn`: a tool (not strict JSON output)
-// because strict schemas must close every object, and our action items are left
-// open on purpose (see yammerTurnJsonSchema). When streaming, the tool's
-// input_json_delta fragments ARE the envelope's JSON text, which is the same
-// stream shape the OpenAI adapter emits, so the turn relay parses both alike.
+// input of the `yammer_turn` tool: a tool (not strict JSON output) because strict
+// schemas must close every object, and our action items are left open on purpose
+// (see yammerTurnJsonSchema). Before it, the model may call read-only lookup tools
+// (LlmRequest.lookups), one per round; the adapter runs each and loops. When
+// streaming, yammer_turn's input_json_delta fragments ARE the envelope's JSON text,
+// which is the same stream shape the OpenAI adapter emits, so the relay parses both
+// alike.
 
-import { type LlmProvider, type LlmRequest, type LlmResult, type Usage } from "@yammer/shared";
+import {
+  type LlmProvider,
+  type LlmRequest,
+  type LlmResult,
+  type Usage,
+  zeroUsage,
+} from "@yammer/shared";
 
 import { type LlmProviderConfig, yammerTurnJsonSchema } from "./openai-llm";
 
@@ -30,10 +38,19 @@ export interface AnthropicUsageLike {
   cache_creation_input_tokens?: number | null;
 }
 
+/** A response content block. A lookup round's blocks are sent back verbatim. */
+export interface AnthropicBlock {
+  type: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  text?: string;
+}
+
 /** The subset of a Messages API response we read. */
 export interface AnthropicMessageLike {
   stop_reason: string | null;
-  content: { type: string; name?: string; input?: unknown }[];
+  content: AnthropicBlock[];
   usage: AnthropicUsageLike;
 }
 
@@ -55,22 +72,47 @@ export function mapAnthropicUsage(usage: AnthropicUsageLike): Usage {
   };
 }
 
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    sttSeconds: a.sttSeconds + b.sttSeconds,
+    inputTokens: a.inputTokens + b.inputTokens,
+    cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+  };
+}
+
+/** What one model call produced: the turn envelope, or a lookup to run first. */
+export type AnthropicRound =
+  | { kind: "turn"; chatMessage?: string; actions: unknown[] }
+  | { kind: "lookup"; id: string; name: string; input: unknown };
+
 /**
- * Extract the envelope from a finished message. Fails loudly on a refusal, a
- * max_tokens truncation, a missing tool call, or a malformed envelope -- a dropped
- * turn must be visible. Does NOT validate individual actions; the caller does.
+ * Read one finished message. Fails loudly on a refusal, a max_tokens truncation,
+ * anything but exactly one tool call, or a malformed envelope -- a dropped turn
+ * must be visible. Does NOT validate individual actions; the caller does.
  */
-export function parseAnthropicMessage(message: AnthropicMessageLike): LlmResult {
+export function readAnthropicRound(message: AnthropicMessageLike): AnthropicRound {
   if (message.stop_reason === "refusal") {
     throw new Error("Claude refused the turn (stop_reason: refusal)");
   }
   if (message.stop_reason === "max_tokens") {
     throw new Error("Claude hit max_tokens before finishing the turn envelope");
   }
-  const call = message.content.find((b) => b.type === "tool_use" && b.name === TURN_TOOL);
-  if (!call) {
+  const calls = message.content.filter((b) => b.type === "tool_use");
+  if (calls.length === 0) {
     throw new Error(`Claude response contained no ${TURN_TOOL} tool call`);
   }
+  if (calls.length > 1) {
+    throw new Error(`Claude response contained ${calls.length} tool calls; expected one`);
+  }
+  const call = calls[0]!;
+  if (call.name !== TURN_TOOL) {
+    if (typeof call.id !== "string" || typeof call.name !== "string") {
+      throw new Error("Claude lookup tool call is missing its id or name");
+    }
+    return { kind: "lookup", id: call.id, name: call.name, input: call.input };
+  }
+
   const input = call.input;
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new Error(`Claude ${TURN_TOOL} input was not an object`);
@@ -86,8 +128,7 @@ export function parseAnthropicMessage(message: AnthropicMessageLike): LlmResult 
     }
     chatMessage = envelope.chatMessage;
   }
-
-  return { chatMessage, actions, usage: mapAnthropicUsage(message.usage), raw: message };
+  return { kind: "turn", chatMessage, actions };
 }
 
 /** Split an SSE byte stream into the parsed JSON of each `data:` payload. */
@@ -115,6 +156,11 @@ export async function* parseSseData(
   }
 }
 
+interface ApiMessage {
+  role: string;
+  content: unknown;
+}
+
 export function createAnthropicLlmProvider(config: LlmProviderConfig): LlmProvider {
   const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
   const effort =
@@ -122,15 +168,30 @@ export function createAnthropicLlmProvider(config: LlmProviderConfig): LlmProvid
     (process.env.LLM_REASONING_EFFORT as LlmProviderConfig["reasoningEffort"]) ??
     "low";
 
-  function requestBody(req: LlmRequest, stream: boolean): Record<string, unknown> {
+  function requestBody(
+    req: LlmRequest,
+    messages: ApiMessage[],
+    lookupsOpen: boolean,
+    stream: boolean,
+  ): Record<string, unknown> {
+    const lookupTools = req.lookups
+      ? req.lookups.tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          input_schema: t.inputSchema,
+        }))
+      : [];
     return {
       model: req.model || config.model,
       max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
-      // The system prompt (and the tool def rendered before it) is identical every
+      // The system prompt (and the tool defs rendered before it) is identical every
       // turn, so cache it: turns during a dictation session read it at 0.1x.
       system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
-      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages,
+      // Lookup tools stay listed after the cap (earlier rounds reference them, and
+      // the cached prefix stays stable); tool_choice is what closes them.
       tools: [
+        ...lookupTools,
         {
           name: TURN_TOOL,
           description:
@@ -141,8 +202,12 @@ export function createAnthropicLlmProvider(config: LlmProviderConfig): LlmProvid
           ...(stream ? { eager_input_streaming: true } : {}),
         },
       ],
-      // Forced: every turn must produce the envelope. (This also skips thinking.)
-      tool_choice: { type: "tool", name: TURN_TOOL },
+      // Every round must call a tool: a lookup or the envelope, one at a time so a
+      // lookup's result is seen before the envelope is written. (Forcing a tool
+      // also skips thinking.)
+      tool_choice: lookupsOpen
+        ? { type: "any", disable_parallel_tool_use: true }
+        : { type: "tool", name: TURN_TOOL },
       output_config: { effort },
       ...(stream ? { stream: true } : {}),
     };
@@ -164,68 +229,141 @@ export function createAnthropicLlmProvider(config: LlmProviderConfig): LlmProvid
     return res;
   }
 
+  /** Call the model round after round, running each lookup it asks for, until it
+   * returns the turn envelope. */
+  async function runTurn(
+    req: LlmRequest,
+    stream: boolean,
+    call: (body: Record<string, unknown>) => Promise<AnthropicMessageLike>,
+  ): Promise<LlmResult> {
+    const lookups = req.lookups;
+    const messages: ApiMessage[] = req.messages.map((m) => ({ role: m.role, content: m.content }));
+    let usage: Usage = { ...zeroUsage };
+    let lookupsRun = 0;
+    let mustAnswer = false;
+    for (;;) {
+      const lookupsOpen = !mustAnswer && lookups !== undefined && lookupsRun < lookups.maxCalls;
+      const message = await call(requestBody(req, messages, lookupsOpen, stream));
+      usage = addUsage(usage, mapAnthropicUsage(message.usage));
+      const round = readAnthropicRound(message);
+      if (round.kind === "turn") {
+        return { chatMessage: round.chatMessage, actions: round.actions, usage, raw: message };
+      }
+      if (!lookupsOpen) {
+        throw new Error(`Claude called ${round.name}, which was not offered this round`);
+      }
+      if (!lookups.tools.some((t) => t.name === round.name)) {
+        // With tool_choice "any", Haiku sometimes calls an action ("edit_text") as if
+        // it were a tool. Tell it, then force the envelope.
+        mustAnswer = true;
+        messages.push(
+          { role: "assistant", content: message.content },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: round.id,
+                is_error: true,
+                content: `${round.name} is not a tool. Put every action in ${TURN_TOOL}'s actions list.`,
+              },
+            ],
+          },
+        );
+        continue;
+      }
+      const result = await lookups.run(round.name, round.input);
+      lookupsRun++;
+      messages.push(
+        { role: "assistant", content: message.content },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: round.id, content: result }] },
+      );
+    }
+  }
+
+  /** One streamed round, rebuilt into a finished message. Only yammer_turn's input
+   * fragments go to `onTextDelta`; a lookup's input is just collected. */
+  async function streamRound(
+    body: Record<string, unknown>,
+    onTextDelta: (delta: string) => void,
+  ): Promise<AnthropicMessageLike> {
+    const res = await post(body);
+    if (!res.body) throw new Error("Anthropic streaming response had no body");
+
+    let message: AnthropicMessageLike | undefined;
+    const inputJson = new Map<number, string>();
+    for await (const event of parseSseData(res.body)) {
+      switch (event.type) {
+        case "message_start":
+          message = { ...(event.message as AnthropicMessageLike), content: [] };
+          break;
+        case "content_block_start": {
+          if (!message) throw new Error("Anthropic stream sent a content block before message_start");
+          const block = event.content_block as AnthropicBlock;
+          const index = event.index as number;
+          if (block.type === "tool_use") {
+            message.content[index] = { type: "tool_use", id: block.id, name: block.name };
+            inputJson.set(index, "");
+          } else if (block.type === "text") {
+            message.content[index] = { type: "text", text: "" };
+          } else {
+            throw new Error(`Unexpected ${block.type} content block in a Claude turn`);
+          }
+          break;
+        }
+        case "content_block_delta": {
+          if (!message) throw new Error("Anthropic stream sent a delta before message_start");
+          const index = event.index as number;
+          const block = message.content[index]!;
+          const delta = event.delta as { type: string; partial_json?: string; text?: string };
+          if (delta.type === "input_json_delta") {
+            inputJson.set(index, inputJson.get(index)! + delta.partial_json!);
+            if (block.name === TURN_TOOL) onTextDelta(delta.partial_json!);
+          } else if (delta.type === "text_delta") {
+            block.text += delta.text!;
+          }
+          break;
+        }
+        case "message_delta": {
+          if (!message) throw new Error("Anthropic stream sent message_delta before message_start");
+          const delta = event.delta as { stop_reason: string | null };
+          const usage = event.usage as Partial<AnthropicUsageLike>;
+          message.stop_reason = delta.stop_reason;
+          // message_delta usage is cumulative; it carries the final output count.
+          message.usage = { ...message.usage, ...usage };
+          break;
+        }
+        case "error":
+          throw new Error(`Anthropic stream error: ${JSON.stringify(event.error)}`);
+      }
+    }
+    if (!message) throw new Error("Anthropic stream ended without a message");
+    // Any other stop reason (max_tokens, refusal) is reported by readAnthropicRound,
+    // not masked as a JSON error on the cut-off fragment.
+    if (message.stop_reason === "tool_use") {
+      for (const [index, json] of inputJson) {
+        const block = message.content[index]!;
+        try {
+          // A tool with no parameters streams no input fragments.
+          block.input = json === "" ? {} : JSON.parse(json);
+        } catch (err) {
+          throw new Error(`Claude ${block.name} input was not valid JSON: ${(err as Error).message}`);
+        }
+      }
+    }
+    return message;
+  }
+
   return {
     async complete(req: LlmRequest): Promise<LlmResult> {
-      const res = await post(requestBody(req, false));
-      return parseAnthropicMessage((await res.json()) as AnthropicMessageLike);
+      return runTurn(req, false, async (body) => (await (await post(body)).json()) as AnthropicMessageLike);
     },
 
     async completeStreaming(
       req: LlmRequest,
       onTextDelta: (delta: string) => void,
     ): Promise<LlmResult> {
-      const res = await post(requestBody(req, true));
-      if (!res.body) throw new Error("Anthropic streaming response had no body");
-
-      let message: AnthropicMessageLike | undefined;
-      let json = "";
-      let toolIndex: number | undefined;
-      for await (const event of parseSseData(res.body)) {
-        switch (event.type) {
-          case "message_start":
-            message = { ...(event.message as AnthropicMessageLike), content: [] };
-            break;
-          case "content_block_start": {
-            const block = event.content_block as { type: string; name?: string };
-            if (block.type === "tool_use" && block.name === TURN_TOOL) {
-              toolIndex = event.index as number;
-            }
-            break;
-          }
-          case "content_block_delta": {
-            const delta = event.delta as { type: string; partial_json?: string };
-            if (event.index === toolIndex && delta.type === "input_json_delta") {
-              json += delta.partial_json;
-              onTextDelta(delta.partial_json!);
-            }
-            break;
-          }
-          case "message_delta": {
-            if (!message) throw new Error("Anthropic stream sent message_delta before message_start");
-            const delta = event.delta as { stop_reason: string | null };
-            const usage = event.usage as Partial<AnthropicUsageLike>;
-            message.stop_reason = delta.stop_reason;
-            // message_delta usage is cumulative; it carries the final output count.
-            message.usage = { ...message.usage, ...usage };
-            break;
-          }
-          case "error":
-            throw new Error(`Anthropic stream error: ${JSON.stringify(event.error)}`);
-        }
-      }
-      if (!message) throw new Error("Anthropic stream ended without a message");
-      // Any other stop reason (max_tokens, refusal) is reported by the parse below,
-      // not masked as a JSON error on the cut-off fragment.
-      if (toolIndex !== undefined && message.stop_reason === "tool_use") {
-        let input: unknown;
-        try {
-          input = JSON.parse(json);
-        } catch (err) {
-          throw new Error(`Claude ${TURN_TOOL} input was not valid JSON: ${(err as Error).message}`);
-        }
-        message.content.push({ type: "tool_use", name: TURN_TOOL, input });
-      }
-      return parseAnthropicMessage(message);
+      return runTurn(req, true, (body) => streamRound(body, onTextDelta));
     },
   };
 }

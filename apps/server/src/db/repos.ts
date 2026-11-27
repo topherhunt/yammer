@@ -59,7 +59,7 @@ export interface User {
   settings: Settings;
 }
 
-/** One logged LLM request (see drizzle/0001_turn_log.sql). */
+/** One logged LLM request (see the `turns` table in drizzle/0000_init.sql). */
 export type Turn = typeof turns.$inferSelect;
 export type NewTurn = Omit<Turn, "userId" | "outcome">;
 export type ResearchRun = typeof researchRuns.$inferSelect;
@@ -75,8 +75,16 @@ export interface UsersRepo {
   }): Promise<User>;
 }
 
+/** A document plus the first characters of its current text. */
+export interface DocumentListing extends DocumentMeta {
+  opening: string;
+}
+
 export interface DocumentsRepo {
   list(userId: string, sort: SortKey): Promise<DocumentMeta[]>;
+  /** Every document, most recently updated first, with up to `chars` characters of
+   * its current text. */
+  listWithOpenings(userId: string, chars: number): Promise<DocumentListing[]>;
   get(userId: string, documentId: string): Promise<ActiveDocument | null>;
   findByName(userId: string, name: string): Promise<DocumentMeta | null>;
   create(userId: string, input: { name?: string }): Promise<ActiveDocument>;
@@ -256,6 +264,27 @@ export function createRepos(db: Database): Repos {
         .where(eq(documents.userId, userId))
         .orderBy(order);
       return rows.map(toDocumentMeta);
+    },
+
+    async listWithOpenings(userId, chars) {
+      const rows = await db
+        .select({
+          doc: documents,
+          opening: sql<string | null>`substr(${versions.fullText}, 1, ${chars})`,
+        })
+        .from(documents)
+        .leftJoin(
+          versions,
+          and(eq(versions.userId, userId), eq(versions.id, documents.currentVersionId)),
+        )
+        .where(eq(documents.userId, userId))
+        .orderBy(desc(documents.updatedAt));
+      return rows.map(({ doc, opening }) => {
+        if (opening === null) {
+          throw new Error(`Document ${doc.id} has no current version -- data invariant broken.`);
+        }
+        return { ...toDocumentMeta(doc), opening };
+      });
     },
 
     async get(userId, documentId) {

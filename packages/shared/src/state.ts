@@ -207,9 +207,9 @@ export type Effect =
   | { type: "load_documents"; sort: SortKey }
   | { type: "rename_document"; documentId: string; name: string }
   | { type: "run_research"; queries: string[] }
-  // The model loaded something into context it must act on (an opened version):
-  // run one follow-up turn after this one, so the user need not speak again.
-  | { type: "continue_turn"; reason: "read_version" }
+  // Run a follow-up turn after this one, so the user need not speak again: the
+  // model opened a version it must act on, or asked to continue (a `continue` action).
+  | { type: "continue_turn"; reason: "read_version" | "continue" }
   | {
       type: "scroll_to";
       target: "document" | "chat";
@@ -224,10 +224,12 @@ export type Effect =
   // null = no document open: the log covers just this session's turns.
   | { type: "download_diagnostics"; documentId: string | null };
 
-/** The transcript of the follow-up turn a continue_turn effect runs (shared so the
- * live eval sends exactly what the app sends). */
+/** The transcripts of the follow-up turns a continue_turn effect runs, by reason
+ * (shared so the live eval sends exactly what the app sends). */
 export const READ_VERSION_CONTINUE_CUE =
   "(The version you opened is now shown under \"Opened version\". Now fulfill my ORIGINAL request in the conversation above, using its exact text -- e.g. restore_fragment. Do not read it again.)";
+export const CONTINUE_CUE =
+  "(Your previous actions have been applied; the document and conversation above show the result. Carry on with the next step of my request in the conversation above. Emit `continue` again only if a further step remains after this one.)";
 
 export const defaultSettings: Settings = {
   theme: "system",

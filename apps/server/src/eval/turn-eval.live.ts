@@ -17,7 +17,8 @@ import { parseLlmResponse } from "@yammer/core";
 import type { LlmProvider } from "@yammer/shared";
 
 import { buildSystemPrompt, renderUserMessage } from "../api/prompt";
-import { cases, contextForCase, type TurnResult } from "./cases";
+import { LOOKUP_TOOLS, MAX_LOOKUPS, renderDocumentList } from "../api/lookups";
+import { cases, contextForCase, libraryForCase, type TurnResult } from "./cases";
 import {
   CostAccountant,
   DEFAULT_MODEL,
@@ -79,17 +80,19 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       const system = buildSystemPrompt();
       const userMessage = renderUserMessage(context, c.transcript);
 
-      // Project this call conservatively and refuse to make it if it could breach
-      // the cap. A breach aborts the whole run, not just this case.
+      // Project this case conservatively and refuse to run it if it could breach the
+      // cap. A breach aborts the whole run, not just this case. Each lookup is one
+      // more request resending the whole prompt, so assume every lookup gets used.
+      const rounds = MAX_LOOKUPS + 1;
       const estInputTokens = Math.ceil(
         (system.length + userMessage.length) / CONSERVATIVE_CHARS_PER_TOKEN,
       );
       const projected = costOf(
         {
           sttSeconds: 0,
-          inputTokens: estInputTokens,
+          inputTokens: estInputTokens * rounds,
           cachedInputTokens: 0,
-          outputTokens: CONSERVATIVE_OUTPUT_TOKENS,
+          outputTokens: CONSERVATIVE_OUTPUT_TOKENS * rounds,
         },
         model,
       );
@@ -100,8 +103,20 @@ suite("live LLM turn eval on the golden instruction cases", () => {
         throw err;
       }
 
+      // Offer the lookups on every case, as /api/turn does, so a case also catches a
+      // model that reaches for them when it shouldn't.
+      const lookupsCalled: string[] = [];
       const startedAt = Date.now();
       const result = await provider.complete({
+        lookups: {
+          tools: LOOKUP_TOOLS,
+          maxCalls: MAX_LOOKUPS,
+          run: async (name) => {
+            lookupsCalled.push(name);
+            if (name !== "list_documents") throw new Error(`Unknown lookup tool ${name}`);
+            return renderDocumentList(libraryForCase(c));
+          },
+        },
         system,
         model,
         messages: [{ role: "user", content: userMessage }],
@@ -134,6 +149,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       const turn: TurnResult = {
         chatMessage: parsed.response.chatMessage ?? null,
         actions: parsed.response.actions,
+        lookups: lookupsCalled,
       };
       c.assert(turn);
     });

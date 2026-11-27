@@ -24,11 +24,14 @@ import {
   type SituationalContext,
   type Version,
 } from "@yammer/shared";
+import type { DocumentWithOpening } from "../api/lookups";
 
 /** The shape the live suite feeds each assertion after parsing the model output. */
 export interface TurnResult {
   chatMessage: string | null;
   actions: Action[];
+  /** Names of the lookup tools the model called, in order. */
+  lookups: string[];
 }
 
 export interface EvalCase {
@@ -48,8 +51,8 @@ export interface EvalCase {
   readVersionSeq?: number;
   /** What the user said in earlier turns, shown as recent chat. */
   earlierUserMessages?: string[];
-  /** Extra documents in the user's library, for load-by-name style cases. */
-  otherDocuments?: { id: string; name: string }[];
+  /** Extra documents in the user's library, as list_documents reports them. */
+  otherDocuments?: { id: string; name: string; opening?: string }[];
   /** The user's spoken command, as it would arrive from STT. */
   transcript: string;
   /** Tolerant assertion over the parsed result. Throws to fail the case. */
@@ -227,7 +230,23 @@ export function contextForCase(c: EvalCase): SituationalContext {
   return assembleContext(stateForCase(c));
 }
 
+/** What list_documents would return for `c`: the open draft first, then the rest. */
+export function libraryForCase(c: EvalCase): DocumentWithOpening[] {
+  const at = { createdAt: FIXED_AT, updatedAt: FIXED_AT };
+  return [
+    ...(c.docText === undefined ? [] : [{ id: "doc-1", name: "Draft", opening: c.docText, ...at }]),
+    ...(c.otherDocuments ?? []).map((d) => ({ id: d.id, name: d.name, opening: d.opening ?? "", ...at })),
+  ];
+}
+
 // -- the golden cases ----------------------------------------------------------
+
+// Names say nothing, so only the openings tell the model which is the woodchuck one.
+const LIBRARY = [
+  { id: "doc-grocery", name: "Untitled 1", opening: "Milk, eggs, sourdough, two lemons, coffee beans." },
+  { id: "doc-letter", name: "Untitled 2", opening: "Dear Sam, thank you for the birthday card. The garden is finally blooming." },
+  { id: "doc-wood", name: "Untitled 3", opening: "How much wood would a woodchuck chuck if a woodchuck could chuck wood?" },
+];
 
 export const cases: EvalCase[] = [
   {
@@ -487,6 +506,47 @@ export const cases: EvalCase[] = [
           byName: load.byName,
         })}`,
       );
+    },
+  },
+  {
+    name: "\"open the one about the woodchuck\" lists the documents and opens the single match by id",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: LIBRARY,
+    transcript: "Open the document about the woodchuck.",
+    assert: ({ actions, lookups }) => {
+      ensure(lookups.includes("list_documents"), `expected a list_documents lookup, got [${lookups.join(", ")}]`);
+      const load = pick(actions, "load_document");
+      ensure(load.documentId === "doc-wood", `load_document should open doc-wood by id, got ${JSON.stringify(load)}`);
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "a document request matching two documents asks which, opening neither",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: [
+      ...LIBRARY,
+      { id: "doc-wood-2", name: "Untitled 4", opening: "Second draft of the woodchuck poem, shorter and funnier." },
+    ],
+    transcript: "Open my woodchuck poem.",
+    assert: ({ chatMessage, actions }) => {
+      ensureAbsent(actions, "load_document", "two documents match; it must ask, not pick one");
+      ensure(
+        chatMessage !== null && chatMessage.includes("?"),
+        `expected a question about which one, got ${JSON.stringify(chatMessage)}`,
+      );
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "\"open X and add Y\" opens X and continues instead of editing the wrong document",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: LIBRARY,
+    transcript: "Open the woodchuck document and add a line at the end about acorns.",
+    assert: ({ actions }) => {
+      const load = pick(actions, "load_document");
+      ensure(load.documentId === "doc-wood", `load_document should open doc-wood by id, got ${JSON.stringify(load)}`);
+      pick(actions, "continue");
+      ensureNoMutation(actions);
     },
   },
   {

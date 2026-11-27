@@ -82,6 +82,8 @@ export class ApiError extends Error {
  * (replace, not append); `onAction` gets each complete, still-UNVALIDATED action as
  * its JSON closes (the store validates + applies each). */
 export interface TurnStreamCallbacks {
+  /** The server is running a lookup for the model ("Looking at your documents…"). */
+  onStatus: (text: string) => void;
   onChat: (text: string) => void;
   onAction: (action: unknown) => void;
 }

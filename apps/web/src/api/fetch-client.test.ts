@@ -92,6 +92,37 @@ describe("FetchApiClient.turn", () => {
   });
 });
 
+describe("FetchApiClient.turnStreaming", () => {
+  it("relays status, chat and action events in order, then returns the done result", async () => {
+    const usage = { sttSeconds: 0, inputTokens: 10, cachedInputTokens: 0, outputTokens: 3 };
+    const events = [
+      { type: "status", text: "Looking at your documents…" },
+      { type: "chat", text: "Opening" },
+      { type: "action", action: { type: "load_document", documentId: "d1" } },
+      { type: "done", chatMessage: "Opening", actions: [{ type: "load_document", documentId: "d1" }], usage, raw: {} },
+    ];
+    const body = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { headers: { "content-type": "text/event-stream" } })),
+    );
+    const seen: string[] = [];
+    const client = new FetchApiClient(BASE);
+
+    const result = await client.turnStreaming(
+      { transcript: "open the woodchuck one", context: emptyContext, turnId: "t1", sessionId: "s1", prevTurnId: null, chatKeep: 0, documentId: null, documentVersionId: null },
+      {
+        onStatus: (t) => seen.push(`status:${t}`),
+        onChat: (t) => seen.push(`chat:${t}`),
+        onAction: (a) => seen.push(`action:${(a as { type: string }).type}`),
+      },
+    );
+
+    expect(seen).toEqual(["status:Looking at your documents…", "chat:Opening", "action:load_document"]);
+    expect(result.actions).toEqual([{ type: "load_document", documentId: "d1" }]);
+  });
+});
+
 describe("FetchApiClient.listDocuments", () => {
   it("GETs /api/documents with the sort query and returns the documents array", async () => {
     const docs = [{ id: "a", name: "A", createdAt: "2026-01-01", updatedAt: "2026-01-02" }];
@@ -139,6 +170,43 @@ describe("FetchApiClient.getDocument", () => {
 
     const payload = await client.getDocument(undefined, "Report");
     expect(payload.document.id).toBe("d2");
+  });
+
+  it("by name: ignores case, so a spoken name finds the document", async () => {
+    stubFetch({
+      "GET /api/documents": {
+        documents: [{ id: "d2", name: "Woodchuck Notes", createdAt: "2026-01-02", updatedAt: "2026-01-02" }],
+      },
+      "GET /api/documents/d2": { document: { id: "d2", name: "Woodchuck Notes", text: "", currentVersionId: "v0", currentSeq: 0 } },
+      "GET /api/documents/d2/versions": { versions: [] },
+    });
+    const client = new FetchApiClient(BASE);
+
+    const payload = await client.getDocument(undefined, "woodchuck notes");
+    expect(payload.document.id).toBe("d2");
+  });
+
+  it("by name: refuses to guess when several documents share the name up to case", async () => {
+    stubFetch({
+      "GET /api/documents": {
+        documents: [
+          { id: "d1", name: "Notes", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+          { id: "d2", name: "notes", createdAt: "2026-01-02", updatedAt: "2026-01-02" },
+        ],
+      },
+    });
+    const client = new FetchApiClient(BASE);
+    await expect(client.getDocument(undefined, "NOTES")).rejects.toThrow(/2 documents are named "NOTES"/);
+  });
+
+  it("by name: still requires the whole name, not a fragment of it", async () => {
+    stubFetch({
+      "GET /api/documents": {
+        documents: [{ id: "d2", name: "Woodchuck Notes", createdAt: "2026-01-02", updatedAt: "2026-01-02" }],
+      },
+    });
+    const client = new FetchApiClient(BASE);
+    await expect(client.getDocument(undefined, "woodchuck")).rejects.toThrow(/No document named "woodchuck"/);
   });
 
   it("fails explicitly when no document matches byName", async () => {

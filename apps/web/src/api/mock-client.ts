@@ -64,6 +64,8 @@ export class MockApiClient implements ApiClient {
   readonly persistedUndo: (PersistUndo | undefined)[] = [];
   readonly persistedSettings: Settings[] = [];
   readonly turnRequests: TurnRequest[] = [];
+  /** Lookup statuses the next streamed turn reports before its message. */
+  nextTurnStatuses: string[] = [];
   /** Total persistVersion attempts (including ones that threw), for retry tests. */
   persistAttempts = 0;
   private readonly persistFailer?: (attempt: number, version: Version) => void;
@@ -90,6 +92,7 @@ export class MockApiClient implements ApiClient {
     cb: TurnStreamCallbacks,
   ): Promise<LlmResult> {
     const result = await this.turn(req);
+    for (const text of this.nextTurnStatuses.splice(0)) cb.onStatus(text);
     // Deliver the message live (in two chunks), then each action, so the streaming
     // apply path is genuinely exercised without a network.
     if (result.chatMessage) {

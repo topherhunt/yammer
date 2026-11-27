@@ -1,5 +1,5 @@
 // The turn log: one row per LLM request, written by the relay. It stores only what
-// cannot be rebuilt from other tables (see drizzle/0001_turn_log.sql); the
+// cannot be rebuilt from other tables (see the `turns` table in drizzle/); the
 // diagnostic export (diagnostics.ts) rebuilds the rest and checks the rebuild
 // against user_message_hash.
 
@@ -8,14 +8,15 @@ import type { CompactContext, SituationalContext, Usage } from "@yammer/shared";
 import { compactContext } from "@yammer/core";
 import { yammerTurnJsonSchema } from "@yammer/providers";
 import type { Repos } from "../db/repos";
+import type { LookupCall } from "../db/schema";
 import type { TurnRequest } from "./validation";
 
 export function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** The envelope schema is part of what the model sees (as the forced tool's input
- * schema), so it is logged by hash like the system prompt. */
+/** The envelope schema is part of what the model sees (as the yammer_turn tool's
+ * input schema), so it is logged by hash like the system prompt. */
 export const ENVELOPE_SCHEMA_TEXT = JSON.stringify(yammerTurnJsonSchema);
 
 /** Everything about the request side of a turn, ready to write once the LLM
@@ -84,9 +85,11 @@ export async function prepareTurnLog(
   };
 }
 
-export type TurnLogResult =
+/** `lookups` holds the lookups that ran, also when a later step failed the turn. */
+export type TurnLogResult = { lookups: LookupCall[] } & (
   | { ok: true; chatMessage: string | null; actions: unknown[]; raw: unknown; usage: Usage }
-  | { ok: false; error: string; partialStream?: string };
+  | { ok: false; error: string; partialStream?: string }
+);
 
 export async function writeTurnLog(
   repos: Repos,
@@ -97,6 +100,7 @@ export async function writeTurnLog(
   await repos.turns.append(userId, {
     ...pending,
     createdAt: new Date().toISOString(),
+    lookups: result.lookups,
     ...(result.ok
       ? {
           llmRawResponse: result.raw,

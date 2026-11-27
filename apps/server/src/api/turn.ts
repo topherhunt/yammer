@@ -1,19 +1,43 @@
 // POST /api/turn: a THIN RELAY to the LLM.
 //   build the system + user prompt from (context, transcript) -> call the injected
-//   LlmProvider -> return the RAW envelope { chatMessage, actions (UNvalidated), usage,
-//   raw }. The client owns the reducer + version persistence (client-authoritative
-//   architecture), so nothing here runs applyTurn or appends a Version.
+//   LlmProvider, running any read-only lookups it asks for (lookups.ts) -> return the
+//   RAW envelope { chatMessage, actions (UNvalidated), usage, raw }. The client owns
+//   the reducer + version persistence (client-authoritative architecture), so nothing
+//   here runs applyTurn or appends a Version.
 // The only write is the turn log row (turn-log.ts), for successes and failures alike.
 
 import type { Context } from "hono";
-import type { Usage } from "@yammer/shared";
+import type { LlmRequest, LookupTools, Usage } from "@yammer/shared";
 import type { RouteDeps } from "./routes";
 import { requireUser } from "../auth/session";
 import { buildSystemPrompt, renderUserMessage } from "./prompt";
 import { turnRequestSchema } from "./validation";
 import { debugLog } from "../debug";
 import { llmModel } from "../llm-model";
+import type { Repos } from "../db/repos";
+import type { LookupCall } from "../db/schema";
+import { LOOKUP_TOOLS, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
 import { type PendingTurnLog, prepareTurnLog, writeTurnLog } from "./turn-log";
+
+/** The turn's lookups, each run appended to `calls` for the turn log. `onRun` fires
+ * before each one runs. */
+function recordingLookups(
+  repos: Repos,
+  userId: string,
+  calls: LookupCall[],
+  onRun: (name: string) => void,
+): LookupTools {
+  return {
+    tools: LOOKUP_TOOLS,
+    maxCalls: MAX_LOOKUPS,
+    async run(name, input) {
+      onRun(name);
+      const result = await runLookup(repos, userId, name, input);
+      calls.push({ name, input, result });
+      return result;
+    },
+  };
+}
 
 function combineUsage(sttSeconds: number, llmUsage: Usage): Usage {
   return {
@@ -54,12 +78,13 @@ export async function handleTurn(
   const debug = !!process.env.YAMMER_TURN_DEBUG;
   const system = buildSystemPrompt();
   const userMessage = renderUserMessage(context, transcript);
-  const llmReq = {
+  const llmReq: LlmRequest = {
     system,
-    messages: [{ role: "user" as const, content: userMessage }],
+    messages: [{ role: "user", content: userMessage }],
     model,
   };
   const log = await prepareTurnLog(deps.repos, user.id, req, system, userMessage, model);
+  const lookups: LookupCall[] = [];
 
   // Streamed turn: the client asks for it via Accept: text/event-stream. Relay the
   // model's output as it generates -- chat-message text live, then a final `done`
@@ -69,7 +94,7 @@ export async function handleTurn(
     (c.req.header("accept") ?? "").includes("text/event-stream") &&
     typeof deps.llm.completeStreaming === "function"
   ) {
-    return streamTurn(deps, user, llmReq, log, sttSeconds, debug);
+    return streamTurn(deps, user, llmReq, log, lookups, sttSeconds, debug);
   }
 
   // Relay the turn to the model. A provider failure is surfaced (never swallowed)
@@ -77,19 +102,23 @@ export async function handleTurn(
   let llmResult;
   const startedAt = Date.now();
   try {
-    llmResult = await deps.llm.complete(llmReq);
+    llmResult = await deps.llm.complete({
+      ...llmReq,
+      lookups: recordingLookups(deps.repos, user.id, lookups, () => {}),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (debug) {
-      debugLog("turn", { transcript, ms: Date.now() - startedAt, error: message });
+      debugLog("turn", { transcript, ms: Date.now() - startedAt, lookups, error: message });
     }
-    await writeTurnLog(deps.repos, user.id, log, { ok: false, error: message });
+    await writeTurnLog(deps.repos, user.id, log, { ok: false, error: message, lookups });
     return c.json({ error: `LLM request failed: ${message}` }, 502);
   }
   if (debug) {
     debugLog("turn", {
       transcript,
       ms: Date.now() - startedAt,
+      lookups,
       actions: llmResult.actions,
       chatMessage: llmResult.chatMessage ?? null,
       raw: llmResult.raw,
@@ -103,6 +132,7 @@ export async function handleTurn(
     actions: llmResult.actions,
     raw: llmResult.raw,
     usage,
+    lookups,
   });
 
   return c.json({
@@ -113,14 +143,16 @@ export async function handleTurn(
   });
 }
 
-/** Stream a turn as SSE: `data: {type:"chat", text}` events with the assistant's
- * message so far, then a final `data: {type:"done", chatMessage, actions, usage,
- * raw}` the client applies (or `{type:"error", message}`). */
+/** Stream a turn as SSE: a `data: {type:"status", text}` event as each lookup starts,
+ * `data: {type:"chat", text}` events with the assistant's message so far, then a
+ * final `data: {type:"done", chatMessage, actions, usage, raw}` the client applies
+ * (or `{type:"error", message}`). */
 function streamTurn(
   deps: RouteDeps,
   user: { id: string },
-  llmReq: { system: string; messages: { role: "user"; content: string }[]; model: string },
+  llmReq: LlmRequest,
   log: PendingTurnLog,
+  lookups: LookupCall[],
   sttSeconds: number,
   debug: boolean,
 ): Response {
@@ -136,7 +168,13 @@ function streamTurn(
         try {
           let lastChat = "";
           let emittedActions = 0;
-          llmResult = await deps.llm.completeStreaming!(llmReq, (delta) => {
+          const streamReq: LlmRequest = {
+            ...llmReq,
+            lookups: recordingLookups(deps.repos, user.id, lookups, (name) =>
+              send({ type: "status", text: lookupStatus(name) }),
+            ),
+          };
+          llmResult = await deps.llm.completeStreaming!(streamReq, (delta) => {
             acc += delta;
             const chat = partialChatMessage(acc);
             // Only emit when the visible message text actually grew.
@@ -155,11 +193,12 @@ function streamTurn(
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           if (debug) {
-            debugLog("turn", { transcript: log.transcript, ms: Date.now() - startedAt, error: message });
+            debugLog("turn", { transcript: log.transcript, ms: Date.now() - startedAt, lookups, error: message });
           }
           await writeTurnLog(deps.repos, user.id, log, {
             ok: false,
             error: message,
+            lookups,
             ...(acc ? { partialStream: acc } : {}),
           });
           send({ type: "error", message });
@@ -170,6 +209,7 @@ function streamTurn(
             transcript: log.transcript,
             ms: Date.now() - startedAt,
             streamed: true,
+            lookups,
             actions: llmResult.actions,
             chatMessage: llmResult.chatMessage ?? null,
             raw: llmResult.raw,
@@ -182,6 +222,7 @@ function streamTurn(
           actions: llmResult.actions,
           raw: llmResult.raw,
           usage,
+          lookups,
         });
         send({
           type: "done",

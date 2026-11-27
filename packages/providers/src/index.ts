@@ -24,8 +24,9 @@ export {
   createAnthropicLlmProvider,
   isAnthropicModel,
   mapAnthropicUsage,
-  parseAnthropicMessage,
+  readAnthropicRound,
   type AnthropicMessageLike,
+  type AnthropicRound,
   type AnthropicUsageLike,
 } from "./anthropic-llm";
 

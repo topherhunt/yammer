@@ -198,6 +198,10 @@ export const downloadDiagnosticsAction = z.object({
   type: z.literal("download_diagnostics"),
 });
 
+// Re-invoke the model once this turn's actions (and their loads) have landed, so
+// one spoken command can take several steps ("open X, then add Y").
+export const continueAction = z.object({ type: z.literal("continue") });
+
 // NOTE: there is no `clarify` action. To ask a question instead of guessing, the
 // model uses `chatMessage` with no mutating actions -- a single output channel for
 // user-facing text, so one turn can never produce two near-duplicate bubbles.
@@ -225,6 +229,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   updateSettingsAction,
   researchAction,
   downloadDiagnosticsAction,
+  continueAction,
 ]);
 
 export type Action = z.infer<typeof actionSchema>;

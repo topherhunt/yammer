@@ -5,7 +5,14 @@
 // OpenAI-specific code stays inside this file.
 
 import OpenAI from "openai";
-import { type LlmProvider, type LlmRequest, type LlmResult, type Usage } from "@yammer/shared";
+import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses";
+import {
+  type LlmProvider,
+  type LlmRequest,
+  type LlmResult,
+  type Usage,
+  zeroUsage,
+} from "@yammer/shared";
 
 /** Config for a real LLM provider (OpenAI or Anthropic). */
 export interface LlmProviderConfig {
@@ -151,82 +158,131 @@ export function createLlmProvider(config: LlmProviderConfig): LlmProvider {
     (process.env.LLM_REASONING_EFFORT as LlmProviderConfig["reasoningEffort"]) ??
     "low";
 
+  function baseParams(req: LlmRequest): ResponseCreateParamsNonStreaming {
+    return {
+      // Per-request model wins; config.model is the default.
+      model: req.model || config.model,
+      // Not carried over by previous_response_id, so every round resends it.
+      instructions: req.system,
+      input: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      // Cut latency: keep the model's "thinking" short for these routine
+      // speech -> action turns rather than the heavier default effort.
+      reasoning: { effort: reasoningEffort },
+      // Cap output tokens when the caller sets a ceiling (the eval budget
+      // harness does), so the most expensive dimension can't run to the model
+      // default. Omitted entirely when unset -- the model's default applies.
+      ...(req.maxTokens !== undefined ? { max_output_tokens: req.maxTokens } : {}),
+      text: {
+        format: {
+          type: "json_schema",
+          name: "yammer_turn",
+          schema: yammerTurnJsonSchema,
+          strict: false,
+        },
+      },
+      ...(req.lookups
+        ? {
+            tools: req.lookups.tools.map((t) => ({
+              type: "function" as const,
+              name: t.name,
+              description: t.description,
+              parameters: t.inputSchema,
+              strict: false,
+            })),
+            parallel_tool_calls: false,
+          }
+        : {}),
+    };
+  }
+
+  /** Call the model round after round, running each lookup (function call) it asks
+   * for, until it answers with the envelope as output text. */
+  async function runTurn(
+    req: LlmRequest,
+    round: (params: ResponseCreateParamsNonStreaming) => Promise<OpenAI.Responses.Response>,
+  ): Promise<LlmResult> {
+    const lookups = req.lookups;
+    let params = baseParams(req);
+    let usage: Usage = { ...zeroUsage };
+    let lookupsRun = 0;
+    for (;;) {
+      const lookupsOpen = lookups !== undefined && lookupsRun < lookups.maxCalls;
+      const response = await round({
+        ...params,
+        ...(lookups ? { tool_choice: lookupsOpen ? ("auto" as const) : ("none" as const) } : {}),
+      });
+      usage = addUsage(usage, mapOpenAiUsage(response.usage));
+      const calls = response.output.filter((item) => item.type === "function_call");
+      if (calls.length === 0) return { ...parseOpenAiResponse(response), usage };
+      if (calls.length > 1) {
+        throw new Error(`OpenAI response contained ${calls.length} function calls; expected one`);
+      }
+      const call = calls[0]!;
+      if (!lookupsOpen || !lookups.tools.some((t) => t.name === call.name)) {
+        throw new Error(`OpenAI called ${call.name}, which was not offered this round`);
+      }
+      let input: unknown;
+      try {
+        input = call.arguments === "" ? {} : JSON.parse(call.arguments);
+      } catch (err) {
+        throw new Error(`OpenAI ${call.name} arguments were not valid JSON: ${(err as Error).message}`);
+      }
+      const result = await lookups.run(call.name, input);
+      lookupsRun++;
+      params = {
+        ...params,
+        previous_response_id: response.id,
+        input: [{ type: "function_call_output", call_id: call.call_id, output: result }],
+      };
+    }
+  }
+
   return {
     async complete(req: LlmRequest): Promise<LlmResult> {
-      const response = await client.responses.create({
-        // Per-request model wins; config.model is the default.
-        model: req.model || config.model,
-        instructions: req.system,
-        input: req.messages.map((m) => ({ role: m.role, content: m.content })),
-        // Cut latency: keep the model's "thinking" short for these routine
-        // speech -> action turns rather than the heavier default effort.
-        reasoning: { effort: reasoningEffort },
-        // Cap output tokens when the caller sets a ceiling (the eval budget
-        // harness does), so the most expensive dimension can't run to the model
-        // default. Omitted entirely when unset -- the model's default applies.
-        ...(req.maxTokens !== undefined ? { max_output_tokens: req.maxTokens } : {}),
-        text: {
-          format: {
-            type: "json_schema",
-            name: "yammer_turn",
-            schema: yammerTurnJsonSchema,
-            strict: false,
-          },
-        },
-      });
-      return parseOpenAiResponse(response);
+      return runTurn(req, (params) => client.responses.create(params));
     },
 
     async completeStreaming(
       req: LlmRequest,
       onTextDelta: (delta: string) => void,
     ): Promise<LlmResult> {
-      // Same request as complete(), but streamed: forward each output-text delta as
-      // it arrives, then parse the final response for actions/usage/raw.
-      const stream = await client.responses.create({
-        model: req.model || config.model,
-        instructions: req.system,
-        input: req.messages.map((m) => ({ role: m.role, content: m.content })),
-        reasoning: { effort: reasoningEffort },
-        ...(req.maxTokens !== undefined ? { max_output_tokens: req.maxTokens } : {}),
-        text: {
-          format: {
-            type: "json_schema",
-            name: "yammer_turn",
-            schema: yammerTurnJsonSchema,
-            strict: false,
-          },
-        },
-        stream: true,
-      });
-
-      let finalResponse: unknown;
-      // Accumulate the deltas ourselves: the `response.completed` event's response
-      // object does NOT reliably carry the aggregated `output_text` (that's a
-      // convenience field on the non-streaming response), so we rebuild it from the
-      // stream and inject it -- otherwise the final parse sees "no output text".
-      let accumulated = "";
-      for await (const event of stream as AsyncIterable<StreamEvent>) {
-        if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-          accumulated += event.delta;
-          onTextDelta(event.delta);
-        } else if (event.type === "response.completed" && event.response) {
-          finalResponse = event.response;
+      // Same rounds as complete(), but streamed: forward each output-text delta (only
+      // the envelope round has any) as it arrives.
+      return runTurn(req, async (params) => {
+        const stream = await client.responses.create({ ...params, stream: true });
+        let finalResponse: OpenAI.Responses.Response | undefined;
+        // Accumulate the deltas ourselves: the `response.completed` event's response
+        // object does NOT reliably carry the aggregated `output_text` (that's a
+        // convenience field on the non-streaming response), so we rebuild it from the
+        // stream and inject it -- otherwise the final parse sees "no output text".
+        let accumulated = "";
+        for await (const event of stream as AsyncIterable<StreamEvent>) {
+          if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+            accumulated += event.delta;
+            onTextDelta(event.delta);
+          } else if (event.type === "response.completed" && event.response) {
+            finalResponse = event.response as OpenAI.Responses.Response;
+          }
         }
-      }
-      if (finalResponse === undefined) {
-        throw new Error("OpenAI stream ended without a completed response");
-      }
-      const finalObj = finalResponse as Record<string, unknown>;
-      const outputText =
-        typeof finalObj.output_text === "string" && finalObj.output_text.trim() !== ""
-          ? (finalObj.output_text as string)
-          : accumulated;
-      return parseOpenAiResponse({
-        ...finalObj,
-        output_text: outputText,
-      } as Parameters<typeof parseOpenAiResponse>[0]);
+        if (finalResponse === undefined) {
+          throw new Error("OpenAI stream ended without a completed response");
+        }
+        const outputText =
+          typeof finalResponse.output_text === "string" && finalResponse.output_text.trim() !== ""
+            ? finalResponse.output_text
+            : accumulated;
+        return { ...finalResponse, output_text: outputText };
+      });
     },
+  };
+}
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    sttSeconds: a.sttSeconds + b.sttSeconds,
+    inputTokens: a.inputTokens + b.inputTokens,
+    cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
   };
 }
 

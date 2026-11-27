@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState } from "@yammer/shared";
+import { CONTINUE_CUE } from "@yammer/shared";
 import { createVersion } from "@yammer/core";
 import { MockApiClient } from "../api/mock-client";
 import type { MockApiConfig } from "../api/mock-client";
@@ -182,8 +183,6 @@ describe("submitTranscript turn loop", () => {
     const responses = [
       { actions: [{ type: "read_version", seq: 0 }], usage, raw: {} },
       { actions: [{ type: "restore_fragment", seq: 0, find: "dog", replace: "cat" }], usage, raw: {} },
-      // A continuation that reads again must NOT spawn another turn.
-      { actions: [{ type: "read_version", seq: 0 }], usage, raw: {} },
     ];
     const { store, api } = makeStore({
       initial: {
@@ -206,6 +205,110 @@ describe("submitTranscript turn loop", () => {
     expect(JSON.stringify(follow.context.recentChat)).toContain("put the animal back");
     expect(store.getState().app.activeDocument?.text).toBe("the cat sat");
     expect(store.getState().workingAnchorId).toBeNull();
+  });
+
+  it("runs a follow-up turn on `continue`, after the document it opened has loaded", async () => {
+    const woodchuckV0 = createVersion({
+      id: "w0",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      documentId: "w",
+      parent: null,
+      author: "user",
+      kind: "create",
+      newText: "How much wood",
+      summary: "Created document",
+    });
+    const responses = [
+      { actions: [{ type: "load_document", documentId: "w" }, { type: "continue" }], usage, raw: {} },
+      { actions: [{ type: "insert_text", position: "end", text: "?" }], usage, raw: {} },
+    ];
+    const { store, api } = makeStore({
+      api: {
+        documentPayloads: {
+          w: {
+            document: { id: "w", name: "Woodchucks", text: "How much wood", currentVersionId: "w0", currentSeq: 0 },
+            history: [woodchuckV0],
+          },
+        },
+        turnResponder: () => responses[api.turnRequests.length - 1]!,
+      },
+    });
+
+    await store.getState().submitTranscript("open the woodchuck one and add a question mark");
+    for (let i = 0; i < 10; i++) await flush();
+
+    expect(api.turnRequests).toHaveLength(2);
+    // The follow-up was built against the opened document, not the one before it.
+    expect(api.turnRequests[1]!.documentId).toBe("w");
+    expect(api.turnRequests[1]!.context.document!.numberedText).toContain("How much wood");
+    expect(api.turnRequests[1]!.transcript).toBe(CONTINUE_CUE);
+    expect(store.getState().app.activeDocument!.text).toBe("How much wood?");
+    expect(store.getState().workingAnchorId).toBeNull();
+  });
+
+  it("stops a chain of follow-ups at the cap and says so, then lets the next command chain again", async () => {
+    const { store, api } = makeStore({
+      api: { turnResponder: () => ({ actions: [{ type: "continue" }], usage, raw: {} }) },
+    });
+
+    await store.getState().submitTranscript("keep going");
+    for (let i = 0; i < 20; i++) await flush();
+
+    // The spoken turn plus four follow-ups.
+    expect(api.turnRequests).toHaveLength(5);
+    const errors = store.getState().app.chat.filter((e) => e.kind === "error");
+    expect(errors.map((e) => (e as { message: string }).message)).toEqual([
+      "Stopped after 4 automatic follow-up steps. Say what to do next.",
+    ]);
+
+    await store.getState().submitTranscript("again");
+    for (let i = 0; i < 20; i++) await flush();
+    expect(api.turnRequests).toHaveLength(10);
+  });
+
+  it("shows each lookup status the server streams as a status line before the reply", async () => {
+    const { store, api } = makeStore({
+      api: { turnResponder: () => ({ chatMessage: "Which one?", actions: [], usage, raw: {} }) },
+    });
+    api.nextTurnStatuses = ["Looking at your documents…"];
+
+    await store.getState().submitTranscript("open my notes");
+
+    const chat = store.getState().app.chat;
+    const status = chat.findIndex((e) => e.kind === "thinking" && e.status === "Looking at your documents…");
+    const reply = chat.findIndex((e) => e.kind === "ai_message" && e.text === "Which one?");
+    expect(status).toBeGreaterThan(-1);
+    expect(reply).toBeGreaterThan(status);
+  });
+
+  it("holds a command spoken during research until research and its follow-up finish", async () => {
+    let releaseResearch!: () => void;
+    const { store, api } = makeStore({
+      api: {
+        turnResponder: (req) =>
+          req.transcript === "research penguins"
+            ? { actions: [{ type: "research", queries: ["penguins"] }], usage, raw: {} }
+            : { actions: [], usage, raw: {} },
+      },
+    });
+    const research = api.research.bind(api);
+    api.research = async (...args) => {
+      await new Promise<void>((r) => (releaseResearch = r));
+      return research(...args);
+    };
+
+    await store.getState().submitTranscript("research penguins");
+    const spoken = store.getState().submitTranscript("and make it short");
+    for (let i = 0; i < 5; i++) await flush();
+    expect(api.turnRequests).toHaveLength(1);
+
+    releaseResearch();
+    await spoken;
+    expect(api.turnRequests.map((r) => r.transcript.slice(0, 20))).toEqual([
+      "research penguins",
+      "(The web research yo",
+      "and make it short",
+    ]);
   });
 
   it("skips a malformed streamed action + surfaces it, applying the valid ones (no whole-turn retry)", async () => {
