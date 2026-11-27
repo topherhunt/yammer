@@ -91,7 +91,7 @@ export function VoiceToast() {
   if (!onDocument || (!showing && !status)) return null;
 
   return (
-    <div className="qa-voice-toast pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-start gap-2 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-14 md:hidden">
+    <div className="qa-voice-toast pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-start gap-2 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-10 md:hidden">
       {showing && (
         <div
           key={toast.key}

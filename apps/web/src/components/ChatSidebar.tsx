@@ -134,8 +134,13 @@ export function ChatSidebar() {
   // away from the bottom. Measured on scroll, not after an update, because a big
   // update has already pushed the bottom out of reach by the time it is measured.
   const followRef = useRef(true);
+  // Where the last voice scroll left the list: the scroll event that move causes is
+  // not the reader's, and measuring it would undo a small scroll up from the bottom.
+  const commandTopRef = useRef<number | null>(null);
   const onScroll = () => {
     const el = listRef.current!;
+    if (el.scrollTop === commandTopRef.current) return;
+    commandTopRef.current = null;
     followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
@@ -163,8 +168,10 @@ export function ChatSidebar() {
   useEffect(() => {
     const el = listRef.current;
     if (!el || !scrollCommand || scrollCommand.target !== "chat") return;
+    // 20px is one line of the chat's text-sm.
     el.scrollTop = scrollCommandTop(el, scrollCommand, 20);
-    followRef.current = scrollCommand.direction === "down" && scrollCommand.amount === "end";
+    commandTopRef.current = el.scrollTop;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 1;
   }, [scrollCommand]);
 
   return (

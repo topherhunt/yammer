@@ -62,6 +62,7 @@ export interface ScrollCommand {
   target: "document" | "chat";
   direction: "up" | "down";
   amount: "line" | "page" | "end";
+  count: number;
   nonce: number;
 }
 
@@ -615,6 +616,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
                 target: effect.target,
                 direction: effect.direction,
                 amount: effect.amount,
+                count: effect.count,
                 nonce: ++scrollNonce,
               },
             });

@@ -215,6 +215,7 @@ export type Effect =
       target: "document" | "chat";
       direction: "up" | "down";
       amount: "line" | "page" | "end";
+      count: number;
     }
   | { type: "set_listening"; state: ListeningState }
   | { type: "copy_to_clipboard"; text: string }

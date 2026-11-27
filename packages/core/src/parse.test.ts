@@ -14,7 +14,7 @@ describe("parseLlmResponse", () => {
     }
   });
 
-  it("applies schema defaults (scroll target/amount)", () => {
+  it("applies schema defaults (scroll target/amount/count)", () => {
     const result = parseLlmResponse({
       actions: [{ type: "scroll", direction: "down" }],
     });
@@ -24,6 +24,7 @@ describe("parseLlmResponse", () => {
       if (action.type === "scroll") {
         expect(action.target).toBe("active");
         expect(action.amount).toBe("page");
+        expect(action.count).toBe(1);
       }
     }
   });

@@ -130,13 +130,15 @@ export const loadDocumentAction = z.object({
 
 // -- Navigation / UI ------------------------------------------------------
 
-// `end` goes all the way: up to the top, down to the bottom (the latest chat).
+// Moves `count` lines of text or pages (90% of a screen; fractions allowed), or `end`:
+// all the way up to the top or down to the bottom (the latest chat), ignoring count.
 // Scrolling a panel also shows it on a phone, where only one panel is visible.
 export const scrollAction = z.object({
   type: z.literal("scroll"),
   target: z.enum(["document", "chat", "active"]).default("active"),
   direction: z.enum(["up", "down"]),
   amount: z.enum(["line", "page", "end"]).default("page"),
+  count: z.number().positive().default(1),
 });
 
 // The single way to open any dialog. `sort` is only meaningful for the load

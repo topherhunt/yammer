@@ -87,8 +87,8 @@ export function AppShell() {
       <VoiceToast />
       {/* On a phone's document panel the sidebar's mic is hidden: float a small one. */}
       {!showChat && (
-        <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-[60] md:hidden">
-          <MicButton className="qa-floating-mic h-8 w-8 text-xs shadow-lg" />
+        <div className="fixed bottom-[max(0.375rem,env(safe-area-inset-bottom))] right-1.5 z-[60] md:hidden">
+          <MicButton className="qa-floating-mic h-6 w-6 text-[10px] shadow-lg" />
         </div>
       )}
       <DialogHost />

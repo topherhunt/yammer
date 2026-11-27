@@ -453,17 +453,61 @@ const PANEL_CASES: EvalCase[] = [
 
 // -- scrolling either panel by voice --
 
+/** The turn's one scroll, its 'active' target resolved to the panel showing. One,
+ * because a distance belongs in `count`, not in repeated actions. */
+function theScroll(actions: Action[], showing: Panel): Extract<Action, { type: "scroll" }> & { target: Panel } {
+  const scrolls = actions.filter((a): a is Extract<Action, { type: "scroll" }> => a.type === "scroll");
+  ensure(scrolls.length === 1, `expected exactly one scroll action, got ${JSON.stringify(actions)}`);
+  const scroll = scrolls[0]!;
+  ensureAbsent(actions, "insert_text", "a scroll request must not insert text");
+  const target = scroll.target === "active" ? showing : scroll.target;
+  if (target === showing) {
+    ensure(
+      !actions.some((a) => a.type === "set_panel" && a.panel !== showing),
+      `scrolling the ${showing} panel must not switch away from it, got ${JSON.stringify(actions)}`,
+    );
+  }
+  return { ...scroll, target };
+}
+
 function ensureScrolls(
   actions: Action[],
-  target: "chat" | "document",
+  showing: Panel,
+  target: Panel,
   direction: "up" | "down",
   amounts: ReadonlyArray<"line" | "page" | "end">,
 ): void {
-  const scroll = pick(actions, "scroll");
+  const scroll = theScroll(actions, showing);
   ensure(scroll.target === target, `scroll should target ${target}, got "${scroll.target}"`);
   ensure(scroll.direction === direction, `scroll should go ${direction}, got "${scroll.direction}"`);
   ensure(amounts.includes(scroll.amount), `scroll amount should be one of ${amounts.join("/")}, got "${scroll.amount}"`);
 }
+
+function ensureScrollsBy(
+  actions: Action[],
+  showing: Panel,
+  target: Panel,
+  direction: "up" | "down",
+  amount: "line" | "page",
+  count: number,
+): void {
+  ensureScrolls(actions, showing, target, direction, [amount]);
+  const got = theScroll(actions, showing).count;
+  ensure(got === count, `scroll count should be ${count}, got ${got}`);
+}
+
+// The real session: on the phone's chat panel, "scroll all the way up" scrolled the
+// document (switching to it), counts became single lines, and "another five lines"
+// after a scroll was typed into the document.
+const SHOWING_CHAT: NonNullable<EvalCase["earlierChat"]> = [
+  ...ASSESSMENT_CHAT,
+  { role: "user", text: "Can you please show me the chat?" },
+];
+const DOCUMENT_SCROLLS: NonNullable<EvalCase["earlierChat"]> = [
+  { role: "user", text: "Can you scroll down?" },
+  { role: "user", text: "Now, can you scroll up like a tiny bit?" },
+  { role: "user", text: "Fantastic. Now scroll up another, I don't know, three lines." },
+];
 
 const SCROLL_CASES: EvalCase[] = [
   {
@@ -471,20 +515,64 @@ const SCROLL_CASES: EvalCase[] = [
     docText: WOODCHUCK,
     earlierChat: ASSESSMENT_CHAT,
     transcript: "Can you scroll down in the chat? I see the chat in the sidebar, but it's like it's not scrolled down, so I can't see the latest messages.",
-    assert: ({ actions }) => ensureScrolls(actions, "chat", "down", ["end"]),
+    assert: ({ actions }) => ensureScrolls(actions, "document", "chat", "down", ["end"]),
   },
   {
     name: "\"take me to the top of the document\" scrolls the document all the way up",
     docText: WOODCHUCK,
     transcript: "Take me to the top of the document.",
-    assert: ({ actions }) => ensureScrolls(actions, "document", "up", ["end"]),
+    assert: ({ actions }) => ensureScrolls(actions, "document", "document", "up", ["end"]),
   },
   {
     name: "\"scroll up a bit in the chat\" from the document panel scrolls the chat up by a line or page",
     docText: WOODCHUCK,
     earlierChat: ASSESSMENT_CHAT,
     transcript: "Scroll up a bit in the chat, I want to reread what you said before.",
-    assert: ({ actions }) => ensureScrolls(actions, "chat", "up", ["line", "page"]),
+    assert: ({ actions }) => ensureScrolls(actions, "document", "chat", "up", ["line", "page"]),
+  },
+  {
+    name: "\"scroll all the way up\" on the chat panel scrolls the chat, not the document",
+    docText: WOODCHUCK,
+    activePanel: "chat",
+    earlierChat: SHOWING_CHAT,
+    transcript: "Great. Uh scroll all the way up.",
+    assert: ({ actions }) => ensureScrolls(actions, "chat", "chat", "up", ["end"]),
+  },
+  {
+    name: "\"scroll all the way down\" on the document panel scrolls the document, not the chat",
+    docText: WOODCHUCK,
+    earlierChat: ASSESSMENT_CHAT,
+    transcript: "Scroll all the way down.",
+    assert: ({ actions }) => ensureScrolls(actions, "document", "document", "down", ["end"]),
+  },
+  {
+    name: "\"scroll up by three lines\" on the chat panel is one scroll of 3 lines",
+    docText: WOODCHUCK,
+    activePanel: "chat",
+    earlierChat: SHOWING_CHAT,
+    transcript: "Okay, now scroll up by three lines.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "chat", "chat", "up", "line", 3),
+  },
+  {
+    name: "\"scroll down half a screen\" is one scroll of half a page",
+    docText: WOODCHUCK,
+    transcript: "Scroll down half a screen.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "document", "document", "down", "page", 0.5),
+  },
+  {
+    name: "\"another five lines\" right after scrolling up continues the scroll instead of being dictated",
+    docText: WOODCHUCK,
+    earlierChat: DOCUMENT_SCROLLS,
+    transcript: "Another five lines.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "document", "document", "up", "line", 5),
+  },
+  {
+    name: "\"do that again\" after a chat scroll repeats it",
+    docText: WOODCHUCK,
+    activePanel: "chat",
+    earlierChat: [...SHOWING_CHAT, { role: "user", text: "Now scroll down by five lines." }],
+    transcript: "Do that again.",
+    assert: ({ actions }) => ensureScrollsBy(actions, "chat", "chat", "down", "line", 5),
   },
 ];
 

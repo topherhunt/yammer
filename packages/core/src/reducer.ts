@@ -551,6 +551,7 @@ export function applyAction(
             target,
             direction: action.direction,
             amount: action.amount,
+            count: action.count,
           },
         ],
       };

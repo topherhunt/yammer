@@ -321,7 +321,7 @@ describe("applyActions (best-effort turns)", () => {
       [
         { type: "edit_text", edits: [{ find: "cat", replace: "dog" }] }, // ok
         { type: "edit_text", edits: [{ find: "zzz", replace: "!" }] }, // fails
-        { type: "scroll", target: "document", direction: "down", amount: "page" }, // ok
+        { type: "scroll", target: "document", direction: "down", amount: "page", count: 1 }, // ok
       ],
       makeCtx("ai"),
     );
@@ -374,26 +374,27 @@ describe("applyActions (best-effort turns)", () => {
 });
 
 describe("scroll", () => {
-  it("resolves an 'active' target to the focused panel", () => {
-    const { effects } = applyAction(
+  it("resolves an 'active' target to the focused panel and passes the count through", () => {
+    const { state, effects } = applyAction(
       docState("x", { activePanel: "chat" }),
-      { type: "scroll", target: "active", direction: "down", amount: "page" },
+      { type: "scroll", target: "active", direction: "up", amount: "line", count: 3 },
       makeCtx("ai"),
     );
+    expect(state.activePanel).toBe("chat");
     expect(effects).toEqual([
-      { type: "scroll_to", target: "chat", direction: "down", amount: "page" },
+      { type: "scroll_to", target: "chat", direction: "up", amount: "line", count: 3 },
     ]);
   });
 
   it("shows the panel it scrolls, so a phone on the document panel switches to the chat", () => {
     const { state, effects } = applyAction(
       docState("x", { activePanel: "document" }),
-      { type: "scroll", target: "chat", direction: "down", amount: "end" },
+      { type: "scroll", target: "chat", direction: "down", amount: "end", count: 1 },
       makeCtx("ai"),
     );
     expect(state.activePanel).toBe("chat");
     expect(effects).toEqual([
-      { type: "scroll_to", target: "chat", direction: "down", amount: "end" },
+      { type: "scroll_to", target: "chat", direction: "down", amount: "end", count: 1 },
     ]);
   });
 });

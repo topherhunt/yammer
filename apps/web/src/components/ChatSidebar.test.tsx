@@ -125,12 +125,23 @@ describe("ChatSidebar scrolling", () => {
 
   it("scrolls the chat by voice: up a page from the newest message, then back to the end", () => {
     const { list, store, readerScrollsTo } = setup({ chat, activePanel: "document" });
-    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "up", amount: "page" }, "ai"));
+    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "up", amount: "page", count: 1 }, "ai"));
     expect(store.getState().app.activePanel).toBe("chat");
     expect(list.scrollTop).toBe(240); // 600 - 0.9 * 400
 
     readerScrollsTo(0);
-    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "down", amount: "end" }, "ai"));
+    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "down", amount: "end", count: 1 }, "ai"));
     expect(list.scrollTop).toBe(600);
+  });
+
+  it("holds a voice scroll of a few lines from the bottom against the replies that follow it", () => {
+    const { list, store, readerScrollsTo, addReply } = setup({ chat, activePanel: "chat" });
+    readerScrollsTo(600);
+    act(() => store.getState().dispatch({ type: "scroll", target: "chat", direction: "up", amount: "line", count: 3 }, "ai"));
+    expect(list.scrollTop).toBe(540);
+    // The browser reports the command's own move as a scroll, still within the follow margin.
+    fireEvent.scroll(list);
+    addReply("5", 100);
+    expect(list.scrollTop).toBe(540);
   });
 });
