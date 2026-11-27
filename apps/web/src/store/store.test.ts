@@ -266,6 +266,29 @@ describe("submitTranscript turn loop", () => {
     expect(api.turnRequests).toHaveLength(10);
   });
 
+  it("lets a command spoken mid-chain replace the pending `continue`, so \"stop\" ends the chain", async () => {
+    const { store, api } = makeStore({
+      api: {
+        turnResponder: (req) =>
+          req.transcript === "stop"
+            ? { chatMessage: "Stopped.", actions: [], usage, raw: {} }
+            : { actions: [{ type: "continue" }], usage, raw: {} },
+      },
+    });
+
+    await store.getState().submitTranscript("revise the whole essay");
+    // The first follow-up is in flight now; the user speaks during it.
+    await store.getState().submitTranscript("stop");
+    for (let i = 0; i < 20; i++) await flush();
+
+    expect(api.turnRequests.map((r) => r.transcript)).toEqual([
+      "revise the whole essay",
+      CONTINUE_CUE,
+      "stop",
+    ]);
+    expect(store.getState().app.chat.filter((e) => e.kind === "error")).toEqual([]);
+  });
+
   it("shows each lookup status the server streams as a status line before the reply", async () => {
     const { store, api } = makeStore({
       api: { turnResponder: () => ({ chatMessage: "Which one?", actions: [], usage, raw: {} }) },

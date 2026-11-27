@@ -15,6 +15,7 @@ import {
   createVersion,
 } from "@yammer/core";
 import {
+  CONTINUE_CUE,
   initialState,
   READ_VERSION_CONTINUE_CUE,
   type Action,
@@ -49,8 +50,8 @@ export interface EvalCase {
   openDialog?: DialogKind;
   /** A version the model already opened, as in the follow-up turn after read_version. */
   readVersionSeq?: number;
-  /** What the user said in earlier turns, shown as recent chat. */
-  earlierUserMessages?: string[];
+  /** Earlier turns of the conversation, oldest first, shown as recent chat. */
+  earlierChat?: { role: "user" | "ai"; text: string }[];
   /** Extra documents in the user's library, as list_documents reports them. */
   otherDocuments?: { id: string; name: string; opening?: string }[];
   /** The user's spoken command, as it would arrive from STT. */
@@ -174,9 +175,9 @@ function stateForCase(c: EvalCase): AppState {
       c.readVersionSeq === undefined
         ? null
         : { seq: c.readVersionSeq, text: history[c.readVersionSeq]!.fullText },
-    chat: (c.earlierUserMessages ?? []).map((text, i) => ({
-      kind: "user_message" as const,
-      id: `u${i}`,
+    chat: (c.earlierChat ?? []).map(({ role, text }, i) => ({
+      kind: role === "user" ? ("user_message" as const) : ("ai_message" as const),
+      id: `c${i}`,
       at: FIXED_AT,
       text,
     })),
@@ -212,7 +213,7 @@ const restoreFollowUp: EvalCase = {
   priorTexts: METHODS_RESTORE.priorTexts,
   openDialog: METHODS_RESTORE.openDialog,
   readVersionSeq: 0,
-  earlierUserMessages: [METHODS_RESTORE.request],
+  earlierChat: [{ role: "user", text: METHODS_RESTORE.request }],
   transcript: READ_VERSION_CONTINUE_CUE,
   assert: ({ actions }) => {
     ensureAbsent(actions, "read_version", "the version is already open; it must not read again");
@@ -224,6 +225,134 @@ const restoreFollowUp: EvalCase = {
     );
   },
 };
+
+// -- co-editing: the user hands over judgment, and the model acts on it ----------
+
+const paragraphs = (text: string): string[] => text.split(/\n\s*\n/).map((p) => p.trim());
+
+const ESSAY = [
+  "We tend to think of memory as a kind of recording, a faithful and accurate archive that we are able to replay at will whenever we want to. But every time we recall something, we rebuild it from fragments, and the rebuilding changes it.",
+  "This means memory is not very reliable. Memories change when we remember them. So we should not trust our memories too much, because they are not reliable and they change.",
+  "Perhaps that is not a flaw but a mercy: a past that stays soft enough to forgive.",
+];
+const ESSAY_TEXT = ESSAY.join("\n\n");
+
+const TAKE_THE_LEAD =
+  "Okay, I want you to take the lead here. Go through the whole essay and tighten it up. Take a couple of passes, use your judgment, and tell me what you changed when you're done.";
+// Where a two-pass revision stands after its first pass: the second paragraph is redone.
+const ESSAY_AFTER_FIRST_PASS = [
+  ESSAY[0]!,
+  "We do not consult the past; we compose it, and each recollection is a new draft written over the last.",
+  ESSAY[2]!,
+].join("\n\n");
+const MID_CHAIN_CHAT: EvalCase["earlierChat"] = [
+  { role: "user", text: TAKE_THE_LEAD },
+  { role: "ai", text: "First pass: I rewrote the second paragraph so it no longer repeats the first. Next I'll tighten the wording throughout." },
+];
+
+const judgmentRewrite: EvalCase = {
+  name: "\"use your judgment and do that\" after the model's own suggestion rewrites that paragraph",
+  docText: ESSAY_TEXT,
+  earlierChat: [
+    { role: "user", text: "What do you think of this so far? Be honest." },
+    { role: "ai", text: "The opening and the close are strong. The second paragraph is the weak spot: it restates the first in flatter words and says 'not reliable' twice. It could be rewritten to be sharper and more philosophically poignant, for instance by asking what it means that we can never recover the past as it was." },
+  ],
+  transcript: "Great, please go ahead and use your judgment and do that.",
+  assert: ({ actions }) => {
+    const after = paragraphs(textAfter(judgmentRewrite, actions));
+    ensure(after.length === 3, `the essay should keep its three paragraphs, got ${JSON.stringify(after)}`);
+    ensure(after[0] === ESSAY[0] && after[2] === ESSAY[2], `only the second paragraph should change, got ${JSON.stringify(after)}`);
+    ensure(!has(after[1]!, "they are not reliable and they change"), `the second paragraph should be rewritten, got ${JSON.stringify(after[1])}`);
+    ensure(after[1]!.length > 40, `the second paragraph should be rewritten, not cut, got ${JSON.stringify(after[1])}`);
+  },
+};
+
+const GARDEN = [
+  "Ten things I learned from my garden this year.",
+  "The tomatoes taught me patience; they ripened a month late and were worth every day of it.",
+  "As I said before, patience is something the garden teaches.",
+  "The weeds taught me that neglect compounds faster than effort.",
+  "Thanks for reading.",
+].join("\n");
+
+const makeThoseChanges: EvalCase = {
+  name: "\"make those changes\" applies every change the model suggested, in one turn",
+  docText: GARDEN,
+  earlierChat: [
+    { role: "user", text: "How could this post be better?" },
+    { role: "ai", text: "Three ideas. One: cut 'As I said before, patience is something the garden teaches.' since it repeats the tomato line. Two: the opening promises ten things but the post gives two, so a title like 'What my garden taught me this year' fits better. Three: end with a question to the reader instead of 'Thanks for reading.'" },
+  ],
+  transcript: "Those all sound good, make those changes.",
+  assert: ({ actions }) => {
+    const text = textAfter(makeThoseChanges, actions);
+    ensure(!has(text, "As I said before"), `the repeated line should be cut, got ${JSON.stringify(text)}`);
+    ensure(!has(text, "Ten things"), `the opening should no longer promise ten things, got ${JSON.stringify(text)}`);
+    ensure(!has(text, "Thanks for reading") && text.includes("?"), `the post should end on a question, got ${JSON.stringify(text)}`);
+  },
+};
+
+const takeTheLead: EvalCase = {
+  name: "an open-ended \"take a couple of passes\" edits now and continues to a further pass",
+  docText: ESSAY_TEXT,
+  transcript: TAKE_THE_LEAD,
+  assert: ({ actions }) => {
+    ensure(textAfter(takeTheLead, actions) !== ESSAY_TEXT, "the first pass should edit the essay this turn");
+    pick(actions, "continue");
+  },
+};
+
+const secondPass: EvalCase = {
+  name: "the follow-up turn of a multi-pass revision makes the next pass's edits",
+  docText: ESSAY_AFTER_FIRST_PASS,
+  earlierChat: MID_CHAIN_CHAT,
+  transcript: CONTINUE_CUE,
+  assert: ({ actions }) => {
+    ensure(textAfter(secondPass, actions) !== ESSAY_AFTER_FIRST_PASS, "the second pass should edit the essay");
+  },
+};
+
+const sparedParagraph: EvalCase = {
+  name: "an aside spoken mid-revision is honored and the revision carries on",
+  docText: ESSAY_AFTER_FIRST_PASS,
+  earlierChat: MID_CHAIN_CHAT,
+  transcript: "Oh, and don't touch the last paragraph, I like it as it is.",
+  assert: ({ chatMessage, actions }) => {
+    const text = textAfter(sparedParagraph, actions);
+    ensure(paragraphs(text).at(-1) === ESSAY[2], `the last paragraph must stay as it is, got ${JSON.stringify(text)}`);
+    ensure(
+      text !== ESSAY_AFTER_FIRST_PASS || actions.some((a) => a.type === "continue"),
+      `the revision should carry on (an edit now, or continue), not stop; got ${JSON.stringify({ chatMessage, actions })}`,
+    );
+  },
+};
+
+const COEDITING_CASES: EvalCase[] = [
+  {
+    name: "asking for an opinion on a paragraph gets an answer, not an edit",
+    docText: ESSAY_TEXT,
+    transcript: "What do you think of the second paragraph? Could it be stronger?",
+    assert: ({ chatMessage, actions }) => {
+      ensure(chatMessage !== null && chatMessage.trim().length > 0, "an opinion question needs an answer in chatMessage");
+      ensureNoMutation(actions);
+    },
+  },
+  judgmentRewrite,
+  makeThoseChanges,
+  takeTheLead,
+  secondPass,
+  {
+    name: "\"stop\" spoken mid-revision ends it: no edit, no continue, and the mic stays on",
+    docText: ESSAY_AFTER_FIRST_PASS,
+    earlierChat: MID_CHAIN_CHAT,
+    transcript: "Wait, stop.",
+    assert: ({ actions }) => {
+      ensureNoMutation(actions);
+      ensureAbsent(actions, "continue", "stop must end the revision, not continue it");
+      ensureAbsent(actions, "set_listening", "stopping the work is not pausing the mic");
+    },
+  },
+  sparedParagraph,
+];
 
 /** The SituationalContext the live suite renders into the user message for `c`. */
 export function contextForCase(c: EvalCase): SituationalContext {
@@ -693,4 +822,5 @@ export const cases: EvalCase[] = [
       );
     },
   },
+  ...COEDITING_CASES,
 ];

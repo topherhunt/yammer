@@ -794,8 +794,10 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
           // A turn must see what earlier turns' effects (a document load, research)
           // leave behind, so it waits for them.
           while (effectWork.size > 0) await Promise.all(effectWork);
-          // The follow-up finishes the request already made, so it runs before
-          // anything spoken meanwhile.
+          // Words spoken mid-chain replace a pending `continue` (they may be "stop"; the
+          // model sees the chain so far and resumes it if they weren't). Research and
+          // read_version follow-ups deliver data the request needs, so they run first.
+          if (pendingFollowUp === "continue" && pendingUtterances.length > 0) pendingFollowUp = null;
           if (pendingFollowUp !== null) {
             const cue = FOLLOW_UP_CUES[pendingFollowUp];
             pendingFollowUp = null;
