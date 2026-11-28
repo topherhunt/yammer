@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { Action, SortKey, Theme } from "@yammer/shared";
+import { formatAge } from "@yammer/core";
 import { cx } from "../util/cx";
-import { formatAge } from "../util/age";
 import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
 import { ScrollIndicator } from "./ScrollIndicator";
@@ -167,10 +167,10 @@ export function DialogHost() {
     body.scrollTop = scrollCommandTop(body, scrollCommand, 20);
   }, [scrollCommand]);
 
-  // Re-render each minute while the history shows, so its ages ("7 minutes ago") stay true.
+  // Re-render each minute while a dialog with ages shows, so "7 minutes ago" stays true.
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    if (openDialog !== "history") return;
+    if (openDialog !== "history" && openDialog !== "load") return;
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
   }, [openDialog]);
@@ -187,6 +187,7 @@ export function DialogHost() {
 
   if (!openDialog) return null;
   const dispatch = (action: Action) => api.getState().dispatch(action);
+  const now = new Date();
 
   if (openDialog === "menu") {
     return (
@@ -331,7 +332,9 @@ export function DialogHost() {
                   onClick={() => dispatch({ type: "load_document", documentId: d.id })}
                 >
                   <span className="qa-load-item-name font-medium">{d.name}</span>
-                  <span className="ml-2 text-xs text-gray-400">updated {d.updatedAt.slice(0, 10)}</span>
+                  <span className="qa-load-item-age ml-2 text-xs text-gray-400">
+                    updated {formatAge(d.updatedAt, now)}
+                  </span>
                 </button>
               </li>
             ))
@@ -343,7 +346,6 @@ export function DialogHost() {
 
   // history
   const newestFirst = [...history].reverse();
-  const now = new Date();
   return (
     <DialogFrame key="history" title="Edit history" qa="qa-dialog-history" onClose={close} bodyRef={bodyRef}>
       <ul className="qa-history-list flex flex-col gap-0.5">

@@ -8,9 +8,13 @@ import {
 import { applyAction } from "./reducer";
 import { docState, makeCtx } from "./test-helpers";
 
+// Local time, so the calendar-date ages hold in any time zone.
+const NOW = new Date(2026, 10, 27, 12);
+const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+
 describe("assembleContext", () => {
   it("numbers the document lines for reliable addressing", () => {
-    const ctx = assembleContext(docState("first\nsecond"));
+    const ctx = assembleContext(docState("first\nsecond"), NOW);
     expect(ctx.document?.name).toBe("My Document");
     expect(ctx.document?.lineCount).toBe(2);
     expect(ctx.document?.numberedText).toBe("1 | first\n2 | second");
@@ -19,21 +23,33 @@ describe("assembleContext", () => {
   it("reports no document when none is open", () => {
     const empty = assembleContext(
       docState("x", { activeDocument: null }),
+      NOW,
     );
     expect(empty.document).toBeNull();
     expect(empty.visible).toBeNull();
   });
 
-  it("includes open-dialog contents (the load list)", () => {
+  it("lists the open load dialog's documents with their ages, as the dialog shows them", () => {
     const state = docState("x", {
       openDialog: "load",
       documents: [
-        { id: "d1", name: "Letter", createdAt: "2026-01-01", updatedAt: "2026-02-01" },
+        { id: "d1", name: "Letter", createdAt: new Date(2026, 10, 9).toISOString(), updatedAt: ago(3 * 24 * 60) },
       ],
     });
-    const ctx = assembleContext(state);
-    expect(ctx.openDialog?.kind).toBe("load");
-    expect(ctx.openDialog?.contents).toContain("Letter");
+    const ctx = assembleContext(state, NOW);
+    expect(ctx.openDialog).toEqual({ kind: "load", contents: "- Letter (created Nov 9, updated 3 days ago)" });
+  });
+
+  it("lists the open history with each version's author and age, as the dialog shows them", () => {
+    const state = docState("x", { openDialog: "history" });
+    const [v0] = state.history;
+    state.history = [
+      { ...v0!, createdAt: ago(3 * 24 * 60) },
+      { ...v0!, id: "v1", seq: 1, author: "ai", kind: "edit", summary: "Added a line", createdAt: ago(7) },
+    ];
+    expect(assembleContext(state, NOW).openDialog?.contents).toBe(
+      "- v0 (user, 3 days ago): Created document\n- v1 (ai, 7 minutes ago): Added a line",
+    );
   });
 
   it("sends only chat after the checkpoint verbatim and surfaces the summary", () => {
@@ -46,7 +62,7 @@ describe("assembleContext", () => {
       chatSummary: "User asked to write in a terse style.",
       chatSummarizedCount: 2, // first two entries are folded into the summary
     });
-    const ctx = assembleContext(state);
+    const ctx = assembleContext(state, NOW);
     expect(ctx.chatSummary).toContain("terse style");
     expect(ctx.recentChat).toEqual([{ role: "user", text: "recent three" }]);
   });
@@ -57,7 +73,7 @@ describe("assembleContext", () => {
       { type: "edit_text", edits: [{ find: "one", replace: "two" }] },
       makeCtx("ai"),
     ).state;
-    const ctx = assembleContext(edited);
+    const ctx = assembleContext(edited, NOW);
     expect(ctx.historySummary).toContain("v1");
     expect(ctx.historySummary).toContain("edit");
   });
@@ -66,7 +82,7 @@ describe("assembleContext", () => {
     const state = docState("current text", {
       readVersion: { seq: 2, text: "line a\nline b" },
     });
-    const ctx = assembleContext(state);
+    const ctx = assembleContext(state, NOW);
     expect(ctx.openedVersion?.seq).toBe(2);
     expect(ctx.openedVersion?.numberedText).toContain("line a");
   });
@@ -87,7 +103,7 @@ describe("compactContext / rebuildContext", () => {
   }
 
   it("keeps no document, history or chat text in the compact form", () => {
-    const compact = compactContext(assembleContext(editedState()));
+    const compact = compactContext(assembleContext(editedState(), NOW));
     const json = JSON.stringify(compact);
     expect(json).not.toContain("numberedText");
     expect(json).not.toContain("Created document"); // the history list
@@ -98,19 +114,19 @@ describe("compactContext / rebuildContext", () => {
 
   it("rebuilds the exact context from the versions and the chat", () => {
     const state = editedState();
-    const original = assembleContext(state);
+    const original = assembleContext(state, NOW);
     const rebuilt = rebuildContext(compactContext(original), state.history, original.recentChat);
     expect(rebuilt).toEqual(original);
   });
 
   it("rebuilds a no-document context from an empty history", () => {
-    const original = assembleContext(docState("x", { activeDocument: null, history: [] }));
+    const original = assembleContext(docState("x", { activeDocument: null, history: [] }), NOW);
     expect(rebuildContext(compactContext(original), [], [])).toEqual(original);
   });
 
   it("throws when the opened version is missing rather than guessing", () => {
     const state = editedState();
-    const compact = compactContext(assembleContext(state));
+    const compact = compactContext(assembleContext(state, NOW));
     expect(() => rebuildContext(compact, state.history.slice(0, 1), [])).toThrow(/opened version v1/);
   });
 });

@@ -140,6 +140,24 @@ describe("DialogHost load dialog", () => {
     // Loading closes the dialog.
     expect(store.getState().app.openDialog).toBeNull();
   });
+
+  it("shows how long ago each document was updated, and keeps it current", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-01-01T00:59:30.000Z"));
+    const { container } = renderWithStore(<DialogHost />, {
+      initial: {
+        openDialog: "load",
+        documents: [
+          { id: "d1", name: "Doc", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+        ],
+      },
+    });
+    const age = () => container.querySelector(".qa-load-item-age")?.textContent;
+
+    expect(age()).toBe("updated 59 minutes ago");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(age()).toBe("updated 1 hour ago");
+  });
 });
 
 describe("DialogHost keyboard", () => {

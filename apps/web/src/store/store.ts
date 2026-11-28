@@ -856,6 +856,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
           batchIds.size
             ? { ...app, chat: app.chat.filter((e) => !batchIds.has(e.id)) }
             : app,
+          new Date(),
         );
         const documentId = app.activeDocument ? app.activeDocument.id : null;
         const documentVersionId = app.activeDocument ? app.activeDocument.currentVersionId : null;

@@ -48,7 +48,7 @@ function contextForDoc(doc: {
   currentVersionId: string;
   currentSeq: number;
 }): SituationalContext {
-  return assembleContext(stateForDoc(doc));
+  return assembleContext(stateForDoc(doc), new Date());
 }
 
 /** A minimal edit Version appended by the client after applying the reducer. */
@@ -79,7 +79,7 @@ function turnBody(
 ): string {
   return JSON.stringify({
     transcript: "hello",
-    context: doc ? contextForDoc(doc) : assembleContext(initialState()),
+    context: doc ? contextForDoc(doc) : assembleContext(initialState(), new Date()),
     turnId: "t1",
     sessionId: SESSION,
     prevTurnId: null,
@@ -553,7 +553,7 @@ describe("POST /api/turn (thin relay)", () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
-    const base = assembleContext(initialState());
+    const base = assembleContext(initialState(), new Date());
     const first = [{ role: "user", text: "hi" }];
     const second = [...first, { role: "assistant", text: "hello" }, { role: "user", text: "how are you" }];
 
@@ -579,7 +579,7 @@ describe("POST /api/turn (thin relay)", () => {
     const user = await seedUser(repos);
     const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
     const chat = [{ role: "user", text: "hi" }, { role: "user", text: "again" }];
-    const context = { ...assembleContext(initialState()), recentChat: chat };
+    const context = { ...assembleContext(initialState(), new Date()), recentChat: chat };
 
     await app.request("/api/turn", {
       method: "POST",
@@ -1357,7 +1357,7 @@ describe("export + diagnostics", () => {
     const chat1 = [{ role: "user", text: "write hello world" }];
     const chat2 = [...chat1, { role: "assistant", text: "Done." }, { role: "user", text: "and more" }];
     const ctx = (chat: { role: string; text: string }[]) => ({
-      ...assembleContext(initialState({ activeDocument: head, history, cursor: 5 })),
+      ...assembleContext(initialState({ activeDocument: head, history, cursor: 5 }), new Date()),
       recentChat: chat,
     });
     const llm = new FakeLlm([

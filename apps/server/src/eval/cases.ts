@@ -54,7 +54,7 @@ export interface EvalCase {
    * version: each becomes a version of `docText`, since the model sees these lines
    * but never those versions' text. Can't be combined with `priorTexts`.
    */
-  history?: Pick<Version, "author" | "kind" | "summary">[];
+  history?: (Pick<Version, "author" | "kind" | "summary"> & { createdAt?: string })[];
   /** A dialog to present as already open (close_dialog / restore-from-history cases). */
   openDialog?: DialogKind;
   /** The panel showing on a phone; defaults to "document" as in a live session. */
@@ -127,8 +127,10 @@ function ensureAbsent(actions: Action[], type: ActionType, msg: string): void {
 // -- context assembly ----------------------------------------------------------
 
 // A fixed timestamp keeps the assembled context (and thus the prompt) stable
-// across runs -- the eval should vary only with the model, not the clock.
+// across runs -- the eval should vary only with the model, not the clock. It is
+// also "now" for the context's ages, so anything stamped FIXED_AT is "just now".
 const FIXED_AT = "2026-07-21T00:00:00.000Z";
+const before = (hours: number) => new Date(Date.parse(FIXED_AT) - hours * 3_600_000).toISOString();
 
 function stateForCase(c: EvalCase): AppState {
   if (c.docText === undefined) {
@@ -146,19 +148,20 @@ function stateForCase(c: EvalCase): AppState {
   }
   const docText = c.docText;
   const entries = c.history
-    ? c.history.map((h) => ({ ...h, text: docText }))
+    ? c.history.map((h) => ({ ...h, createdAt: h.createdAt ?? FIXED_AT, text: docText }))
     : (c.priorTexts ? [...c.priorTexts, docText] : [docText]).map((text, i) => ({
         text,
         author: i === 0 ? ("user" as const) : ("ai" as const),
         kind: i === 0 ? ("create" as const) : ("edit" as const),
         summary: i === 0 ? "Created document" : `Edit ${i}`,
+        createdAt: FIXED_AT,
       }));
   const history: Version[] = [];
   let parent: Version | null = null;
-  entries.forEach(({ text, author, kind, summary }, i) => {
+  entries.forEach(({ text, author, kind, summary, createdAt }, i) => {
     const version = createVersion({
       id: `v${i}`,
-      createdAt: FIXED_AT,
+      createdAt,
       documentId: "doc-1",
       parent,
       author,
@@ -380,7 +383,7 @@ const COEDITING_CASES: EvalCase[] = [
 
 /** The SituationalContext the live suite renders into the user message for `c`. */
 export function contextForCase(c: EvalCase): SituationalContext {
-  return assembleContext(stateForCase(c));
+  return assembleContext(stateForCase(c), new Date(FIXED_AT));
 }
 
 /** What list_documents would return for `c`: the open draft first, then the rest. */
@@ -903,6 +906,24 @@ export const cases: EvalCase[] = [
         typeof restore.seq === "number" && restore.seq >= 0,
         "restore_version must name a version seq to restore",
       );
+    },
+  },
+  {
+    name: "\"restore the one from three days ago\" with the edit history open restores the version that age",
+    docText: WOODCHUCK,
+    docName: "Woodchuck",
+    history: [
+      { author: "user", kind: "create", summary: "Created document", createdAt: before(12 * 24) },
+      { author: "ai", kind: "edit", summary: "Added a paragraph about the end of the world", createdAt: before(3 * 24 + 2) },
+      { author: "ai", kind: "edit", summary: "Rewrote the closing paragraph", createdAt: before(26) },
+      { author: "ai", kind: "edit", summary: "Tightened the opening line", createdAt: before(0.5) },
+    ],
+    openDialog: "history",
+    earlierChat: [{ role: "user", text: "Show me the edit history." }],
+    transcript: "Restore the one from three days ago.",
+    assert: ({ actions }) => {
+      const restore = pick(actions, "restore_version");
+      ensure(restore.seq === 1, `expected v1, the version from 3 days ago, got v${restore.seq}`);
     },
   },
   {
