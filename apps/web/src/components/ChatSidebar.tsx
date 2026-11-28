@@ -8,7 +8,7 @@ import { ScrollIndicator } from "./ScrollIndicator";
 import { SpendMeter } from "./SpendMeter";
 
 // The chat sidebar: a scrolling message list (dictated text, AI messages,
-// attributed edits/restores, thinking statuses, research notes, errors), the
+// attributed edits/restores, thinking statuses, errors), the
 // listening indicator, and the spend meter pinned at the bottom.
 
 // The rendered content of one entry (the styled bubble / status line). It is NOT
@@ -57,13 +57,6 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
             {entry.author === "ai" ? "AI" : "You"}
           </span>{" "}
           restored: {entry.summary}
-        </div>
-      );
-    case "research":
-      return (
-        <div className="qa-chat-entry qa-chat-research rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 dark:border-slate-700 dark:text-slate-200">
-          <span className="font-medium">Research: </span>
-          {entry.summary}
         </div>
       );
     case "document":
@@ -117,9 +110,6 @@ export function ChatSidebar() {
   // The message the model is currently working on (last in the in-flight batch).
   // Messages after it are queued -- spoken while the turn ran, not yet seen.
   const workingAnchorId = useAppStore((s) => s.workingAnchorId);
-  // The research pipeline outlives the turn that launched it; keep a spinner on the
-  // latest entry while it runs so the user knows work is still in flight.
-  const researching = useAppStore((s) => s.researching);
   // The last entry's text -- the streaming reply updates this entry in place as it
   // types, so tracking it lets the auto-scroll keep pinning to the bottom as it grows.
   const lastEntryText = useAppStore((s) => {
@@ -199,11 +189,8 @@ export function ChatSidebar() {
           ) : (
             chat.map((entry, i) => {
               const alignEnd = entry.kind === "user_message";
-              // Spinner while the model works this message, OR while research (which
-              // outlives the turn) runs -- pinned to the latest entry in that case.
-              const working =
-                entry.id === workingAnchorId ||
-                (researching && i === chat.length - 1);
+              // Spinner while the model works this message.
+              const working = entry.id === workingAnchorId;
               return (
                 <li
                   key={entry.id}

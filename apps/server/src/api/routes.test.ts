@@ -73,10 +73,6 @@ function editVersion(overrides: Partial<Version> & { documentId: string; seq: nu
 
 const SESSION = "session-1";
 
-function researchBody(queries: string[]): string {
-  return JSON.stringify({ queries, sessionId: SESSION, turnId: null });
-}
-
 /** A POST /api/turn body: turn t1, the first of SESSION, unless overridden. */
 function turnBody(
   doc: Parameters<typeof contextForDoc>[0] | null,
@@ -117,8 +113,6 @@ interface DiagnosticsOut {
       chatAdded?: unknown;
       systemPromptHash?: string;
       response: { chatMessage: string | null };
-      note?: string;
-      trace?: unknown;
     }[];
   }[];
 }
@@ -462,7 +456,13 @@ describe("POST /api/turn (thin relay)", () => {
     });
     expect(res.status).toBe(200);
 
-    expect(llm.requests[0]!.lookups!.tools.map((t) => t.name)).toEqual(["list_documents"]);
+    expect(llm.requests[0]!.lookups!.tools.map((t) => t.name)).toEqual([
+      "list_documents",
+      "web_search",
+      "read_page",
+      "list_sources",
+    ]);
+    expect(llm.requests[0]!.lookups!.maxCalls).toBe(10);
     const turn = (await repos.turns.get(user.id, "t1"))!;
     expect(turn.lookups).toHaveLength(1);
     expect(turn.lookups[0]!.name).toBe("list_documents");
@@ -525,6 +525,49 @@ describe("POST /api/turn (thin relay)", () => {
     const turn = (await repos.turns.get(user.id, "t1"))!;
     expect(turn.error).toMatch(/no more canned results/);
     expect(turn.lookups).toEqual([{ name: "list_documents", input: {}, result: "The user has no documents." }]);
+  });
+
+  it("researches through the search provider mid-turn: streams a status per step, keeps pages in the user's library, and logs each call", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const other = await seedUser(repos);
+    const search = new FakeSearch(
+      [{ title: "Eye gaze", url: "https://a.test/eye", snippet: "Typing by eye.", content: "Eye tracking lets ALS patients type." }],
+      { "https://b.test/given": "A page the user named." },
+    );
+    const llm = new FakeLlm([llmResult([], { chatMessage: "Eye tracking helps (a.test)." })]);
+    llm.lookupsToRun = [
+      { name: "web_search", input: { query: "als eye gaze" } },
+      { name: "read_page", input: { url: "https://a.test/eye" } },
+      { name: "read_page", input: { url: "https://b.test/given" } },
+    ];
+    const app = buildApp({ repos, llm, search });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: { ...jsonHeaders(user.id), accept: "text/event-stream" },
+      body: turnBody(null, { transcript: "research eye gaze for ALS" }),
+    });
+    const events = sseEvents(await res.text());
+    expect(events.filter((e) => e.type === "status").map((e) => e.text)).toEqual([
+      'Searching the web for "als eye gaze"…',
+      "Reading a.test…",
+      "Reading b.test…",
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: "done", chatMessage: "Eye tracking helps (a.test)." });
+
+    // The search result's text came with the search; only the URL the model named was fetched.
+    expect(search.searched).toEqual(["als eye gaze"]);
+    expect(search.fetched).toEqual(["https://b.test/given"]);
+    const turn = (await repos.turns.get(user.id, "t1"))!;
+    expect(turn.lookups.map((l) => l.name)).toEqual(["web_search", "read_page", "read_page"]);
+    expect(turn.lookups[1]!.result).toContain("Eye tracking lets ALS patients type.");
+
+    expect((await repos.webPages.listRead(user.id, [], 10, 100)).map((p) => p.url).sort()).toEqual([
+      "https://a.test/eye",
+      "https://b.test/given",
+    ]);
+    expect(await repos.webPages.get(other.id, "https://a.test/eye")).toBeNull();
   });
 
   it("fails the turn when the model calls an unknown lookup", async () => {
@@ -1030,311 +1073,6 @@ describe("POST /api/documents/:id/versions (client-authoritative persistence)", 
   });
 });
 
-describe("POST /api/research", () => {
-  it("digests fetched pages into a note and never returns raw page text", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([
-      { title: "ALS Overview", url: "https://ex.com/a", snippet: "s1", content: "RAW-PAGE-BODY-A" },
-      { title: "Speech Devices", url: "https://ex.com/b", snippet: "s2" },
-    ], { "https://ex.com/b": "RAW-PAGE-BODY-B" });
-    const llm = new FakeLlm([
-      llmResult([], { chatMessage: "Digest: ALS affects motor neurons; speech devices help." }),
-    ]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["ALS assistive tech"]),
-    });
-    expect(res.status).toBe(200);
-    const out = (await res.json()) as {
-      note: string;
-      sources: { title: string; url: string }[];
-    };
-    expect(out.note).toMatch(/Digest: ALS affects motor neurons/);
-    expect(out.sources.map((s) => s.url)).toEqual(["https://ex.com/a", "https://ex.com/b"]);
-
-    // The raw page bodies must not leak into the response.
-    const serialized = JSON.stringify(out);
-    expect(serialized).not.toContain("RAW-PAGE-BODY-A");
-    expect(serialized).not.toContain("RAW-PAGE-BODY-B");
-
-    // Page B had no inline content, so it was fetched; page A's inline content was reused.
-    expect(search.fetched).toEqual(["https://ex.com/b"]);
-  });
-
-  it("rejects more than 5 queries with 400 and never touches the search provider", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([{ title: "t", url: "https://ex.com/x", snippet: "s" }]);
-    // FakeLlm/FakeSearch are drained: any provider call would throw, proving the cap
-    // rejects BEFORE any paid fan-out happens.
-    const app = buildApp({ repos, llm: new FakeLlm(), search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["a", "b", "c", "d", "e", "f"]),
-    });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toMatch(/1-5/);
-    expect(search.searched).toEqual([]);
-  });
-
-  it("rejects an over-long query with 400", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["x".repeat(201)]),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("accepts the boundary: exactly 5 queries of 200 chars each", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([
-      { title: "T", url: "https://ex.com/a", snippet: "s", content: "BODY" },
-    ]);
-    const llm = new FakeLlm([llmResult([], { chatMessage: "Digested note." })]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(Array.from({ length: 5 }, () => "q".repeat(200))),
-    });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { note: string }).note).toBe("Digested note.");
-  });
-
-  it("dedupes results by URL across queries, digesting each URL only once", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    // The same two results come back for BOTH queries. After dedupe the note must
-    // cite each URL exactly once -- the duplicate second-query hits are dropped.
-    const search = new FakeSearch([
-      { title: "A", url: "https://ex.com/a", snippet: "s", content: "BODY-A" },
-      { title: "B", url: "https://ex.com/b", snippet: "s", content: "BODY-B" },
-    ]);
-    const llm = new FakeLlm([llmResult([], { chatMessage: "Merged digest." })]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["als tech", "als devices"]),
-    });
-    expect(res.status).toBe(200);
-    const out = (await res.json()) as { sources: { url: string }[] };
-    // Both queries were searched, but the two URLs appear once each (not four rows).
-    expect(search.searched).toEqual(["als tech", "als devices"]);
-    expect(out.sources.map((s) => s.url)).toEqual(["https://ex.com/a", "https://ex.com/b"]);
-  });
-
-  it("caps the digested pages to MAX_PAGES (3) even when more results come back", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    // Five distinct results; only the first three may be fetched + summarized.
-    const search = new FakeSearch(
-      Array.from({ length: 5 }, (_, i) => ({
-        title: `T${i}`,
-        url: `https://ex.com/${i}`,
-        snippet: "s",
-        content: `BODY-${i}`,
-      })),
-    );
-    const llm = new FakeLlm([llmResult([], { chatMessage: "Top-three digest." })]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["broad query"]),
-    });
-    expect(res.status).toBe(200);
-    const out = (await res.json()) as { sources: { url: string }[] };
-    // Exactly the first three URLs are cited; results 4 and 5 are dropped by the cap.
-    expect(out.sources.map((s) => s.url)).toEqual([
-      "https://ex.com/0",
-      "https://ex.com/1",
-      "https://ex.com/2",
-    ]);
-    // Only one digest LLM call was made over those three pages.
-    expect(llm.requests).toHaveLength(1);
-  });
-
-  it("returns ONLY the note, sources, and usage -- no raw pages or extra fields", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([
-      { title: "Only", url: "https://ex.com/only", snippet: "s", content: "SECRET-BODY" },
-    ]);
-    const llm = new FakeLlm([
-      llmResult([], {
-        chatMessage: "The findings note.",
-        usage: { inputTokens: 40, cachedInputTokens: 10, outputTokens: 8 },
-      }),
-    ]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["q"]),
-    });
-    expect(res.status).toBe(200);
-    const out = (await res.json()) as {
-      note: string;
-      sources: { title: string; url: string }[];
-      usage: { sttSeconds: number; inputTokens: number; cachedInputTokens: number; outputTokens: number };
-    };
-    // The response surface is exactly these three keys -- nothing leaks the raw page.
-    expect(Object.keys(out).sort()).toEqual(["note", "sources", "usage"]);
-    expect(out.note).toBe("The findings note.");
-    expect(out.sources).toEqual([{ title: "Only", url: "https://ex.com/only" }]);
-    // usage is the LLM digest's token spend, with sttSeconds pinned to 0 (no audio).
-    expect(out.usage).toEqual({ sttSeconds: 0, inputTokens: 40, cachedInputTokens: 10, outputTokens: 8 });
-    expect(JSON.stringify(out)).not.toContain("SECRET-BODY");
-  });
-
-  it("returns 404 when the search yields no results, never calling the digest LLM", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([]); // every query comes back empty
-    const llm = new FakeLlm([]); // drained: a digest call would throw
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["nothing matches this"]),
-    });
-    expect(res.status).toBe(404);
-    expect(((await res.json()) as { error: string }).error).toMatch(/no search results/);
-    // The search WAS attempted, but no page was digested (LLM untouched).
-    expect(search.searched).toEqual(["nothing matches this"]);
-    expect(llm.requests).toHaveLength(0);
-  });
-
-  it("surfaces an empty digest note as a 502, not an opaque 500", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const search = new FakeSearch([
-      { title: "T", url: "https://ex.com/a", snippet: "s", content: "BODY" },
-    ]);
-    // The model returns only whitespace -> nothing usable to digest.
-    const llm = new FakeLlm([llmResult([], { chatMessage: "   " })]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["q"]),
-    });
-    expect(res.status).toBe(502);
-    expect(((await res.json()) as { error: string }).error).toMatch(/empty note/);
-  });
-
-  it("maps a search-provider rejection to a 502, not an unhandled 500", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    // A provider whose search() rejects (e.g. Tavily down). The digest LLM is drained
-    // so it would throw if reached -- proving the failure is caught at the search step.
-    const boomSearch: SearchProvider = {
-      search: async () => {
-        throw new Error("tavily upstream 503");
-      },
-      fetchContent: async () => "unused",
-    };
-    const llm = new FakeLlm([]);
-    const app = buildApp({ repos, llm, search: boomSearch });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["als"]),
-    });
-    expect(res.status).toBe(502);
-    const out = (await res.json()) as { error: string };
-    expect(out.error).toMatch(/web search failed/);
-    expect(out.error).toMatch(/tavily upstream 503/);
-    expect(llm.requests).toHaveLength(0);
-
-    // The failed run is logged with the error, so the diagnostic log shows it.
-    const [run] = await repos.researchRuns.listForSessions(user.id, [SESSION]);
-    expect(run!.error).toBe("web search failed: tavily upstream 503");
-    expect(run!.trace.searchErrors).toEqual([{ query: "als", error: "tavily upstream 503" }]);
-    expect(run!.note).toBeNull();
-  });
-
-  it("502s only when EVERY page fails to fetch (all-fail is fatal)", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    const results: SearchResult[] = [{ title: "T", url: "https://ex.com/a", snippet: "s" }];
-    const boomFetch: SearchProvider = {
-      search: async () => results,
-      fetchContent: async () => {
-        throw new Error("extractor timeout");
-      },
-    };
-    const llm = new FakeLlm([]);
-    const app = buildApp({ repos, llm, search: boomFetch });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["q"]),
-    });
-    expect(res.status).toBe(502);
-    expect(((await res.json()) as { error: string }).error).toMatch(/no page content/);
-    expect(llm.requests).toHaveLength(0);
-  });
-
-  it("SKIPS a flaky page and digests the ones that succeed (one bad page isn't fatal)", async () => {
-    const { repos } = createTestDb();
-    const user = await seedUser(repos);
-    // Two results: the first blocks scrapers (rejects), the second returns content.
-    // Research must proceed with the good one, not 502 the whole request.
-    const results: SearchResult[] = [
-      { title: "Blocked", url: "https://researchgate.net/x", snippet: "s" },
-      { title: "Good", url: "https://ex.com/ok", snippet: "s" },
-    ];
-    const search: SearchProvider = {
-      search: async () => results,
-      fetchContent: async (url) => {
-        if (url.includes("researchgate")) throw new Error("no content");
-        return "Penguins dive deep and forage in coordinated groups.";
-      },
-    };
-    const llm = new FakeLlm([
-      {
-        chatMessage: "Penguins forage together at depth.",
-        actions: [],
-        usage: { sttSeconds: 0, inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 },
-        raw: {},
-      },
-    ]);
-    const app = buildApp({ repos, llm, search });
-
-    const res = await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: researchBody(["penguin foraging"]),
-    });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { note: string }).note).toContain("forage");
-    // The digest ran on the surviving page only.
-    expect(llm.requests).toHaveLength(1);
-  });
-});
-
 describe("request body-size limit", () => {
   it("returns 413 for a body over the 5 MB /api cap", async () => {
     const { repos } = createTestDb();
@@ -1402,11 +1140,9 @@ describe("export + diagnostics", () => {
     });
     const llm = new FakeLlm([
       llmResult([{ type: "insert_text", position: "cursor", text: "!" }], { chatMessage: "Done." }),
-      llmResult([], { chatMessage: "a note" }), // the research digest
       llmResult([]),
     ]);
-    const search = new FakeSearch([{ title: "T", url: "https://ex.com/a", snippet: "s", content: "PAGE-TEXT" }]);
-    const app = buildApp({ repos, llm, search });
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
 
     llm.lookupsToRun = [{ name: "list_documents", input: {} }];
     await app.request("/api/turn", {
@@ -1414,13 +1150,7 @@ describe("export + diagnostics", () => {
       headers: jsonHeaders(user.id),
       body: turnBody(head, { context: ctx(chat1), documentVersionId: "v-1" }),
     });
-    // The timeline sorts by millisecond timestamps; keep the three rows from tying.
-    await new Promise((r) => setTimeout(r, 2));
-    await app.request("/api/research", {
-      method: "POST",
-      headers: jsonHeaders(user.id),
-      body: JSON.stringify({ queries: ["q"], sessionId: SESSION, turnId: "t1" }),
-    });
+    // The timeline sorts by millisecond timestamps; keep the two rows from tying.
     await new Promise((r) => setTimeout(r, 2));
     await app.request("/api/turn", {
       method: "POST",
@@ -1434,12 +1164,12 @@ describe("export + diagnostics", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toContain("Doc-diagnostics.json");
     const out = (await res.json()) as DiagnosticsOut;
-    expect(out.format).toBe("yammer-diagnostics/2");
+    expect(out.format).toBe("yammer-diagnostics/3");
     expect(out.versions.map((v) => v.seq)).toEqual([0, 1]);
     expect(out.sessions.map((s) => s.sessionId)).toEqual([SESSION]);
     const timeline = out.sessions[0]!.timeline;
-    expect(timeline.map((e) => e.kind)).toEqual(["turn", "research", "turn"]);
-    const [t1, research, t2] = timeline;
+    expect(timeline.map((e) => e.kind)).toEqual(["turn", "turn"]);
+    const [t1, t2] = timeline;
     expect(t1!.rebuild).toEqual({ verified: true });
     expect(t1!.documentVersionSeq).toBe(1);
     expect(t1!.lookups).toEqual([
@@ -1448,15 +1178,8 @@ describe("export + diagnostics", () => {
     expect(t2!.rebuild).toEqual({ verified: true });
     expect(t2!.lookups).toEqual([]);
     expect(t2!.chatAdded).toEqual(chat2.slice(1));
-    expect(research!.note).toBe("a note");
-    expect(research!.trace).toEqual({
-      results: [{ title: "T", url: "https://ex.com/a" }],
-      pages: [{ url: "https://ex.com/a", chars: "PAGE-TEXT".length }],
-      searchErrors: [],
-    });
-    // The prompts are included once, and page text never.
+    // The prompts are included once.
     expect(out.systemPrompts[t1!.systemPromptHash!]).toMatch(/You are Yammer/);
-    expect(JSON.stringify(out)).not.toContain("PAGE-TEXT");
   });
 
   it("flags a turn whose logged context does not rebuild to what was sent", async () => {

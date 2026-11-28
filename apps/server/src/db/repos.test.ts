@@ -342,8 +342,57 @@ describe("SettingsRepo", () => {
   });
 });
 
+describe("WebPagesRepo", () => {
+  const at = (day: number) => `2026-01-0${day}T00:00:00.000Z`;
+
+  it("replaces a page's text on a second save but keeps when it was last read", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const url = "https://example.com/a";
+    await repos.webPages.save(user.id, { url, title: "A", content: "old text", fetchedAt: at(1) });
+    await repos.webPages.markRead(user.id, url, at(2));
+    await repos.webPages.save(user.id, { url, title: "A2", content: "new text", fetchedAt: at(3) });
+
+    expect(await repos.webPages.get(user.id, url)).toMatchObject({
+      url,
+      title: "A2",
+      content: "new text",
+      fetchedAt: at(3),
+      lastReadAt: at(2),
+    });
+  });
+
+  it("lists only pages that were read, most recently read first, filtered by every word", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const save = (url: string, title: string, content: string) =>
+      repos.webPages.save(user.id, { url, title, content, fetchedAt: at(1) });
+    await save("https://a.test/eye", "Eye gaze devices", "Eye tracking lets ALS patients type.");
+    await save("https://b.test/bci", "Brain implants", "BCI research for ALS speech.");
+    await save("https://c.test/unread", "Unread ALS page", "Returned by a search, never read.");
+    await repos.webPages.markRead(user.id, "https://a.test/eye", at(2));
+    await repos.webPages.markRead(user.id, "https://b.test/bci", at(3));
+
+    const all = await repos.webPages.listRead(user.id, [], 10, 12);
+    expect(all.map((p) => p.url)).toEqual(["https://b.test/bci", "https://a.test/eye"]);
+    expect(all[0]).toMatchObject({ title: "Brain implants", lastReadAt: at(3), chars: 28, opening: "BCI research" });
+
+    // Words match case-insensitively across title, URL and text, and all must match.
+    const filtered = await repos.webPages.listRead(user.id, ["als", "EYE"], 10, 12);
+    expect(filtered.map((p) => p.url)).toEqual(["https://a.test/eye"]);
+    expect(await repos.webPages.listRead(user.id, ["als", "zebra"], 10, 12)).toEqual([]);
+    expect(await repos.webPages.listRead(user.id, [], 1, 12)).toHaveLength(1);
+  });
+
+  it("refuses to mark a page read that is not stored", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    await expect(repos.webPages.markRead(user.id, "https://nowhere.test", at(1))).rejects.toThrow(/not in the user's web library/);
+  });
+});
+
 describe("per-user isolation (a hard invariant)", () => {
-  it("scopes documents, versions, turns, and settings to their owner", async () => {
+  it("scopes documents, versions, turns, and web pages to their owner", async () => {
     const { repos } = createTestDb();
     const alice = await seedUser(repos, { name: "Alice" });
     const bob = await seedUser(repos, { name: "Bob" });
@@ -354,19 +403,9 @@ describe("per-user isolation (a hard invariant)", () => {
       await nextVersion(repos, alice.id, aliceDoc.id, "secret text"),
     );
     await repos.turns.append(alice.id, newTurn({ id: "at1", sessionId: "as1", documentId: aliceDoc.id }));
-    await repos.researchRuns.append(alice.id, {
-      id: "ar1",
-      sessionId: "as1",
-      turnId: "at1",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      queries: ["q"],
-      trace: { results: [], pages: [], searchErrors: [] },
-      promptHash: null,
-      llmModel: null,
-      note: null,
-      usage: null,
-      error: "no search results found",
-    });
+    const url = "https://example.com/secret";
+    await repos.webPages.save(alice.id, { url, title: "Secret", content: "secret page", fetchedAt: "2026-01-01T00:00:00.000Z" });
+    await repos.webPages.markRead(alice.id, url, "2026-01-01T00:00:00.000Z");
 
     // Bob sees none of Alice's data.
     expect(await repos.documents.list(bob.id, "updated")).toEqual([]);
@@ -376,13 +415,15 @@ describe("per-user isolation (a hard invariant)", () => {
     expect(await repos.turns.sessionIdsForDocument(bob.id, aliceDoc.id)).toEqual([]);
     expect(await repos.turns.listForSessions(bob.id, ["as1"])).toEqual([]);
     expect(await repos.turns.get(bob.id, "at1")).toBeNull();
-    expect(await repos.researchRuns.listForSessions(bob.id, ["as1"])).toEqual([]);
+    expect(await repos.webPages.get(bob.id, url)).toBeNull();
+    expect(await repos.webPages.listRead(bob.id, [], 10, 100)).toEqual([]);
+    await expect(repos.webPages.markRead(bob.id, url, "2026-01-02T00:00:00.000Z")).rejects.toThrow();
     expect(await repos.versions.get(bob.id, `v-secret text`)).toBeNull();
 
     // Alice still sees her own.
     expect((await repos.documents.get(alice.id, aliceDoc.id))?.text).toBe("secret text");
     expect(await repos.turns.listForSessions(alice.id, ["as1"])).toHaveLength(1);
-    expect(await repos.researchRuns.listForSessions(alice.id, ["as1"])).toHaveLength(1);
+    expect(await repos.webPages.listRead(alice.id, [], 10, 100)).toHaveLength(1);
   });
 
   it("does not let one user rename another user's document", async () => {

@@ -6,7 +6,6 @@ import type {
   SituationalContext,
   SortKey,
   TurnOutcome,
-  Usage,
   Version,
 } from "@yammer/shared";
 
@@ -41,20 +40,6 @@ export interface TurnRequest {
 export interface DocumentPayload {
   document: ActiveDocument;
   history: Version[];
-}
-
-/** The digested research result: only the notebook note plus its billed usage
- * (raw pages never cross this seam). The usage is folded into the spend meter
- * exactly like a turn's usage. */
-export interface ResearchResult {
-  note: string;
-  usage: Usage;
-}
-
-/** Which session and turn a research request belongs to, for the research log. */
-export interface ResearchLogIds {
-  sessionId: string;
-  turnId: string | null;
 }
 
 /** The client's undo timeline, persisted alongside each version (N3). */
@@ -116,9 +101,6 @@ export interface ApiClient {
   ): Promise<void>;
   persistSettings(settings: Settings): Promise<void>;
 
-  /** Runs the server research pipeline; returns only the digested findings note
-   * plus the call's billed usage (folded into the spend meter). */
-  research(queries: string[], log: ResearchLogIds): Promise<ResearchResult>;
   /** POST /api/turns/:id/outcome -- what the store did with a turn's actions. */
   reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void>;
   /** Server-rendered .docx bytes (marked -> HTML -> html-to-docx). */

@@ -17,7 +17,8 @@ import { parseLlmResponse } from "@yammer/core";
 import type { LlmProvider } from "@yammer/shared";
 
 import { buildSystemPrompt, renderUserMessage } from "../api/prompt";
-import { LOOKUP_TOOLS, MAX_LOOKUPS, renderDocumentList } from "../api/lookups";
+import { LOOKUP_TOOLS, MAX_LOOKUPS, renderDocumentList, runLookup } from "../api/lookups";
+import { FakeSearch, createTestDb, seedUser } from "../test-support";
 import { cases, contextForCase, libraryForCase, type TurnResult } from "./cases";
 import {
   CostAccountant,
@@ -48,6 +49,9 @@ if (!live) {
 // turn. Over-estimating means the cap projection errs on the side of aborting.
 const CONSERVATIVE_CHARS_PER_TOKEN = 3;
 const CONSERVATIVE_OUTPUT_TOKENS = 600;
+// Each lookup result joins every later round's input. The fixtures in cases.ts keep
+// results under this many characters; the harness fails a case whose result is longer.
+const MAX_LOOKUP_RESULT_CHARS = 3_000;
 
 const suite = live ? describe : describe.skip;
 
@@ -87,10 +91,12 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       const estInputTokens = Math.ceil(
         (system.length + userMessage.length) / CONSERVATIVE_CHARS_PER_TOKEN,
       );
+      const resultTokens = Math.ceil(MAX_LOOKUP_RESULT_CHARS / CONSERVATIVE_CHARS_PER_TOKEN);
       const projected = costOf(
         {
           sttSeconds: 0,
-          inputTokens: estInputTokens * rounds,
+          // Round i resends the prompt plus the i results before it.
+          inputTokens: estInputTokens * rounds + (resultTokens * rounds * (rounds - 1)) / 2,
           cachedInputTokens: 0,
           outputTokens: CONSERVATIVE_OUTPUT_TOKENS * rounds,
         },
@@ -104,17 +110,31 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       }
 
       // Offer the lookups on every case, as /api/turn does, so a case also catches a
-      // model that reaches for them when it shouldn't.
+      // model that reaches for them when it shouldn't. The web ones run for real
+      // against an in-memory library seeded from the case.
+      const { repos } = createTestDb();
+      const user = await seedUser(repos);
+      for (const p of c.web?.library ?? []) {
+        await repos.webPages.save(user.id, { url: p.url, title: p.title, content: p.content, fetchedAt: p.readAt });
+        await repos.webPages.markRead(user.id, p.url, p.readAt);
+      }
+      const search = new FakeSearch(c.web?.results ?? [], c.web?.pages ?? {});
       const lookupsCalled: string[] = [];
       const startedAt = Date.now();
       const result = await provider.complete({
         lookups: {
           tools: LOOKUP_TOOLS,
           maxCalls: MAX_LOOKUPS,
-          run: async (name) => {
+          run: async (name, input) => {
             lookupsCalled.push(name);
-            if (name !== "list_documents") throw new Error(`Unknown lookup tool ${name}`);
-            return renderDocumentList(libraryForCase(c), context.clock);
+            const out =
+              name === "list_documents"
+                ? renderDocumentList(libraryForCase(c), context.clock)
+                : await runLookup({ repos, search }, user.id, name, input, context.clock);
+            if (out.length > MAX_LOOKUP_RESULT_CHARS) {
+              throw new Error(`lookup ${name} returned ${out.length} chars, over the ${MAX_LOOKUP_RESULT_CHARS} the cost projection allows`);
+            }
+            return out;
           },
         },
         system,

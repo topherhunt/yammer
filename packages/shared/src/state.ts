@@ -115,7 +115,6 @@ export type ChatEntry =
       versionId: string;
       restoredFromVersionId: string;
     }
-  | { kind: "research"; id: string; at: string; summary: string }
   // A document boundary in the transcript: the session created or switched into a
   // document. Rendered as a visible divider so the user (and the LLM's context)
   // always know which document the surrounding messages belong to.
@@ -206,7 +205,6 @@ export type Effect =
     }
   | { type: "load_documents"; sort: SortKey }
   | { type: "rename_document"; documentId: string; name: string }
-  | { type: "run_research"; queries: string[] }
   // Run a follow-up turn after this one, so the user need not speak again: the
   // model opened a version it must act on, or asked to continue (a `continue` action).
   | { type: "continue_turn"; reason: "read_version" | "continue" }

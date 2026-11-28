@@ -5,7 +5,6 @@ import type {
   Settings,
   SortKey,
   TurnOutcome,
-  Usage,
   Version,
 } from "@yammer/shared";
 import { ApiError } from "./client";
@@ -13,8 +12,6 @@ import type {
   ApiClient,
   DocumentPayload,
   PersistUndo,
-  ResearchLogIds,
-  ResearchResult,
   TurnRequest,
   TurnStreamCallbacks,
 } from "./client";
@@ -24,13 +21,6 @@ import type {
 // this client applies nothing itself -- the store owns the reducer and hands the
 // resulting Version back via persistVersion. Every call carries the session
 // cookie (credentials: "include") and fails explicitly on a non-2xx response.
-
-/** Digested research response shape (apps/server/src/api/research.ts). */
-interface ResearchResponse {
-  note: string;
-  sources: { title: string; url: string }[];
-  usage: Usage;
-}
 
 export class FetchApiClient implements ApiClient {
   /** e.g. "https://yammer.example.com" or "" for same-origin. No trailing slash. */
@@ -215,14 +205,6 @@ export class FetchApiClient implements ApiClient {
 
   async persistSettings(settings: Settings): Promise<void> {
     await this.requestJson("/api/settings", this.jsonInit("PUT", { settings }));
-  }
-
-  async research(queries: string[], log: ResearchLogIds): Promise<ResearchResult> {
-    const { note, usage } = await this.requestJson<ResearchResponse>(
-      "/api/research",
-      this.jsonInit("POST", { queries, ...log }),
-    );
-    return { note, usage };
   }
 
   async reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void> {

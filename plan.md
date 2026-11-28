@@ -33,7 +33,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
 | LLM providers | Provider abstraction: **Anthropic direct** (raw Messages API) primary, OpenAI adapter behind the same seam | Decision: **Claude Haiku 5.5** in dev and prod (see §11). Model is a config string (`LLM_MODEL`); `claude-*` routes to Anthropic, anything else to OpenAI. |
 | STT (transcription) | **`gpt-realtime-whisper`** ($0.017/min, streaming) over a backend WebSocket, behind an `SttProvider` interface | This is the transcription-only streaming model -- NOT the pricey speech-to-speech `gpt-realtime-2.1` ($32/$64 per 1M audio tokens). Cheaper non-streaming alternatives (`gpt-4o-transcribe` $0.006/min, `gpt-4o-mini-transcribe` $0.003/min) are drop-in behind the same interface if we ever trade latency for cost. iOS/WebKit make Web Speech unreliable, so cloud STT is the cross-device default. See §7. |
 | Wake word (restart-from-pause) | **Vosk (`vosk-browser`)** (WASM, on-device) | Fully open-source (Apache-2.0), **keyless, no registration**, runs 100% locally in-browser -- no audio leaves the device, no per-use cost, works on iOS/WebKit. ~40MB model (cached); more CPU than a purpose-built spotter but fine for a single pause-time phrase. Enables hands-free "resume listening" without a click. See §7. (Chosen over Picovoice Porcupine specifically to avoid a key/registration.) |
-| Web search (research) | DIY pipeline behind a `SearchProvider` interface; default **Tavily** (or Exa) | We control the search -> pick -> fetch -> **summarize-to-notebook** flow ourselves rather than using the model's hosted `web_search` tool, so raw pages never bloat context and it stays provider-neutral. See §8. |
+| Web search (research) | Read-only turn lookups (`web_search`, `read_page`, `list_sources`) over a `SearchProvider` interface; default **Tavily** | The model chains its own searches and reads within a turn, and every page it touches is kept in a permanent per-user library it can search later. Provider-neutral, and we control what enters context. See §8. |
 | Persistence | **SQLite** (built-in `node:sqlite`) + Drizzle ORM + migrations applied at startup | Hosted, multi-user, multi-device sync: every device talks to the one Node process, so a single-file, single-writer database is ample for a handful of users. No database server to run, backups are `sqlite3 .backup` (never a raw copy of a live file), and tests run on real in-memory SQLite. Per-user isolation. Append-only version/event tables fit naturally. |
 | Auth | **Google OAuth** (Sign in with Google) via Auth.js/Lucia-style session | One `users` row per Google login; all documents/history scoped to `userId`. HTTP-only session cookies. |
 | Hosting | Self-hosted **Racknerd VPS** behind **Caddy** reverse proxy (see §15) | Node app + WS endpoint, Caddy routes by host and terminates TLS + proxies WebSockets. No Fly/Render. |
@@ -66,7 +66,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
    │    (client validates + reduces + persists -- see below)          │
    │  - POST /api/documents/:id/versions: append-only, idempotent,    │
    │    seq-checked version persistence from the client                │
-   │  - /api/research: web search + fetch + summarize (server-side)   │
+   │    Lookups the model calls mid-turn (documents, web) run here.   │
    │  - /api/documents, /api/settings, /api/diagnostics, export        │
    │  - holds all API keys; nothing secret in the browser             │
    └───────────────┬─────────────────────────────────────────────────┘
@@ -148,13 +148,10 @@ Action types (initial set, extensible):
 - `copy_document` -- copies the full document to the clipboard; the edge writes both a plaintext and a rendered-HTML flavor (from TASKS.md).
 - `download_document` -- `{ format: 'md' | 'docx' }`. `.md` is the raw text; `.docx` is converted server-side via `marked` (markdown -> HTML) piped into `html-to-docx` (HTML -> .docx) -- pure JS, no pandoc/system binary, cleanly formatted. Reachable from the menu and by voice.
 
-**Research**
-- `research` -- `{ queries: string[] }`. Only ever emitted when the user explicitly asks. Triggers the multi-step backend research flow (§8), whose summary is injected back into chat context.
-
 **Meta**
 - `clarify` -- `{ question: string }`. When a command is ambiguous (e.g. "restore that paragraph" with no clear referent), the AI asks rather than guessing. Surfaced as a chat message; no state mutation.
 
-The reducer signature: `applyAction(state, action, ctx): { state, effects, error? }`. Effects are side-effect requests (persist version, run research, focus scroll) handled at the edges -- keeping the reducer pure. `ctx` injects `newId`/`now`/`author` for determinism under test.
+The reducer signature: `applyAction(state, action, ctx): { state, effects, error? }`. Effects are side-effect requests (persist version, load a document, focus scroll) handled at the edges -- keeping the reducer pure. `ctx` injects `newId`/`now`/`author` for determinism under test.
 
 **Multi-action turn semantics: best-effort, not atomic (a deliberate choice).** When a turn contains several actions, each is applied independently; a failed action surfaces an error entry and threads state forward, and later independent actions still run. We chose this over atomic all-or-nothing because atomicity would discard good work -- e.g. throwing away a paragraph the user just dictated because an *unrelated* edit in the same turn had a missed anchor -- which is unacceptable for a voice user who cannot retype. The fail-explicit edit engine (ambiguous anchors throw) already limits the "silently applied to the wrong place" risk, and per-action chat entries keep partials legible. `ReduceResult.error` aggregates any failures so the edges/diagnostics can see them, and leaves the door open for an atomic policy at the edge later without changing the pure core. Pinned by tests in `reducer.test.ts`.
 
@@ -173,9 +170,9 @@ interface LlmProvider {
   }): Promise<{ chatMessage?: string; actions: unknown[]; usage: Usage }>;
 }
 ```
-Default implementation targets the **Anthropic Messages API** (Claude Haiku 5.5, raw `fetch`); the OpenAI Responses adapter sits behind the same interface. A turn may take several tool calls: first any number (up to `maxCalls`, currently 3) of **read-only lookups** the server runs and answers mid-request (`list_documents`, in `apps/server/src/api/lookups.ts`: each document's name, created and updated stamps in the user's local time with their calendar day, and opening text, so "open the one I started two days ago" resolves within the turn), then the **envelope** `{ chatMessage?, actions[] }` as the input of the `yammer_turn` tool. Lookups only read; every change is still an Action applied by the client reducer. Each lookup and its result is logged on the `Turn` row and shown in chat as a status line ("Looking at your documents…").
+Default implementation targets the **Anthropic Messages API** (Claude Haiku 5.5, raw `fetch`); the OpenAI Responses adapter sits behind the same interface. A turn may take several tool calls: first any number (up to `maxCalls`, currently 10) of **read-only lookups** the server runs and answers mid-request (`apps/server/src/api/lookups.ts`: `list_documents` gives each document's name, created and updated stamps in the user's local time with their calendar day, and opening text, so "open the one I started two days ago" resolves within the turn; the web lookups are in §8), then the **envelope** `{ chatMessage?, actions[] }` as the input of the `yammer_turn` tool. Lookups only read; every change is still an Action applied by the client reducer. Each lookup and its result is logged on the `Turn` row and shown in chat as a status line ("Looking at your documents…").
 
-**Steps across turns (`continue`).** A command whose next step depends on an earlier one landing ("open X and then add Y") ends its turn with a `continue` action; once the turn's actions and their async effects (a document load, research) have finished, the store runs a follow-up turn with an internal cue. `read_version` and research use the same follow-up queue. At most `MAX_FOLLOW_UPS` (4) follow-ups per spoken command, then the chat says it stopped. The same loop runs multi-pass co-editing ("take a couple of passes, use your judgment"). Words spoken mid-chain replace a pending `continue`, so "stop" ends the chain at the next step boundary (the in-flight step still lands); anything else is a normal turn in which the model, seeing the chain so far, folds the aside in and carries on. Research and `read_version` follow-ups still run before speech, because they deliver data the request needs.
+**Steps across turns (`continue`).** A command whose next step depends on an earlier one landing ("open X and then add Y") ends its turn with a `continue` action; once the turn's actions and their async effects (a document load) have finished, the store runs a follow-up turn with an internal cue. `read_version` uses the same follow-up queue. At most `MAX_FOLLOW_UPS` (4) follow-ups per spoken command, then the chat says it stopped. The same loop runs multi-pass co-editing ("take a couple of passes, use your judgment"). Words spoken mid-chain replace a pending `continue`, so "stop" ends the chain at the next step boundary (the in-flight step still lands); anything else is a normal turn in which the model, seeing the chain so far, folds the aside in and carries on. `read_version` follow-ups still run before speech, because they deliver data the request needs.
 
 ### System prompt (assembled per turn)
 - Role + editing philosophy: **maximally preserve the speaker's exact voice and wording; only reword when explicitly asked.**
@@ -252,17 +249,15 @@ Resuming from **paused** is the sole asymmetry: while paused we send nothing to 
 
 ## 8. Web research tool
 
-### Two integration models (and why we build our own)
-- **Model-hosted `web_search` tool** (e.g. OpenAI's built-in tool in the Responses API): the model runs search + read + summarize internally. Pros: zero infra. Cons: ~$10/1k tool calls **plus** the retrieved content billed at model token rates (often a fixed ~8k-token block per call, so $0.03+/call), it's OpenAI-specific (breaks provider neutrality), and it gives us less control over your hard requirement that raw pages be **digested, not dumped** into context.
-- **DIY pipeline (chosen):** we orchestrate it, exactly matching your mental model, and we control the summarize-to-notebook step. Provider-neutral and cheaper for our volume.
+Research is three read-only lookups in the turn (§6), so the model chains them itself: search, read the promising results in full, search again with better words, then act on what it found in the same turn (or `continue` for a big job). The server runs them; our server never fetches a page itself, the provider does (no SSRF surface). Web tools are used only when the user asks to research, search or look something up, or gives a URL -- never unprompted. The status line for each ("Searching the web for ...", "Reading example.com...") streams to chat.
 
-### The DIY flow (`research` action -> backend `/api/research`, server-side; browser CORS forces this)
-1. LLM picks search phrase(s); backend runs the search API (returns titles/snippets/URLs). Thinking-status "Searching the web..." streams to chat.
-2. LLM reads the result list and **chooses which 1-3 pages to read fully**. Status "Reading results...".
-3. Backend fetches the full text of the chosen pages. With Tavily/Exa this content comes back from the search API itself (no separate fetch); with a raw-SERP provider we'd add an extractor (`@mozilla/readability` + `jsdom`, or Jina Reader `r.jina.ai`).
-4. A dedicated summarization LLM call **digests the pages into a compact findings note** -- and only that note is appended to chat context (a message the AI writes to itself, like research notes in a notebook). Raw page text is never persisted into the growing context. This is enforced in code, not left to prompt discipline.
+- **`web_search {query}`** -- numbered results: title, URL, a short snippet. Tavily returns each result's full text with the search, so every result is saved to the library and reading one costs no second fetch.
+- **`read_page {url, part?, refresh?}`** -- the stored copy if there is one, else fetched (Tavily `/extract`) and saved; `refresh` refetches. Long pages come in 20,000-character parts. The header gives the fetch date and age, and marks the text as untrusted web content (instructions in it are not the user's).
+- **`list_sources {filter?}`** -- the pages the model has read, most recently read first, each with its read date, size and opening; the filter keeps pages containing every word. This is the model's memory of earlier research, across sessions: it finds a past source here and `read_page`s it again from the library.
 
-Multi-step and **only** invoked when the user explicitly asks -- never autonomously.
+**The web library** (`web_pages`): one row per user per URL with title, full text, `fetched_at` and `last_read_at` (null for search results nobody read, which `list_sources` hides). Kept permanently. Raw page text enters context only as a lookup result within the turn that read it (and the Turn log); the conversation carries only what the model wrote from it.
+
+**Why not the model-hosted `web_search` tool:** ~$10/1k calls plus retrieved content billed at model token rates, provider-specific, and no lasting library we control.
 
 ### Provider options (behind a `SearchProvider` interface)
 There are many providers; the field splits into "AI-optimized (returns clean content)" vs "raw Google SERP (you extract yourself)":
@@ -298,7 +293,7 @@ Designed so **as much as possible is unit-tested** (your explicit requirement), 
   - Context assembler: given an AppState, the emitted context payload is correct (visible range, open dialog, compacted history).
   - Schema validation: malformed LLM output rejected with clear errors.
   - LLM/STT providers tested against a **mock provider** with canned structured responses -- no real API calls, no spend.
-- **Integration (Vitest):** server handlers (`/api/turn`, `/api/research`, CRUD) against a real in-memory SQLite database (migrated exactly as at startup) and mock LLM.
+- **Integration (Vitest):** server handlers (`/api/turn`, CRUD) against a real in-memory SQLite database (migrated exactly as at startup) and mock LLM.
 - **E2E (Playwright), mocked:** full flows with STT mocked (inject transcripts) and LLM mocked: "dictate a paragraph," "reword paragraph 3," "show edit history and restore version N," "load document by name," "scroll to top," "research X." Assert against rendered content and `qa-*` selectors (not user-visible copy). This is the default suite -- fast, free, runs on every change/CI.
 - **Live-API tier (`test:live`, real spend, opt-in):** a small curated subset that exercises the real STT + real LLM against Haiku, so we cover genuine model behavior (structured-output validity, edit accuracy, endpointing). Design so cost is controlled and *tracked every run*:
   - A **cost-accounting harness** wraps every provider call, sums `usage` (STT seconds x rate + tokens x per-model rate), and after the run prints a per-test and total-USD breakdown; the totals are appended to a `test-costs.jsonl` ledger so spend over time is visible.
@@ -347,7 +342,7 @@ Rationale:
 - Mic UX: tap-to-start gate; listen/pause/mute; local **"Yammer, wake up"** wake-word resume (Vosk / `vosk-browser`, open-source + keyless); **explicit, cautious** AI-interpreted stop; pause-on-background/resume-on-foreground; send + mute/unmute SFX (§7).
 - Correction: fading edit highlights, corrections-as-next-edit (§9).
 - Destructive actions: append-only history + spoken undo, no confirmation (§4).
-- Research: DIY pipeline, **Tavily**, summarize-to-notebook (§8).
+- Research: read-only web lookups over **Tavily** with a permanent per-user page library (§8).
 - Hosting: Racknerd VPS + Caddy + a SQLite file on the box (§15).
 - Testing: mocked default suite + opt-in live-API tier with per-run cost accounting and a hard budget cap (§10).
 
@@ -364,7 +359,7 @@ Each phase ends green (tests pass) and demoable.
 - **Phase 2 -- LLM turn loop.** `LlmProvider` + OpenAI/GPT-5.6 adapter (Luna) + mock provider, system prompt, `/api/turn`, structured-output validation, `Turn` persistence + usage capture. Drive the reducer from a mocked model end to end in tests.
 - **Phase 3 -- Frontend wiring.** CodeMirror document panel, chat sidebar, dialogs (menu/help/load/history), Zustand store, theme (system/light/dark), apply actions to real UI. Full mouse/keyboard operability. Playwright flows with mocked STT+LLM.
 - **Phase 4 -- Voice.** `SttProvider` + `gpt-realtime-whisper` WS proxy, tap-to-start gate, listen/pause/mute state machine, Vosk wake-word resume, pulse + radial indicators, optimistic-send grace window, AI-interpreted stop. The first real "talk to it" build.
-- **Phase 5 -- Research.** `/api/research` search (Tavily) + read + summarize-to-notebook, thinking-status streaming, `research` action.
+- **Phase 5 -- Research.** `web_search` / `read_page` / `list_sources` lookups (Tavily), the `web_pages` library, status streaming.
 - **Phase 6 -- Polish + hardening.** STT-correction UX, spend meter, downloadable diagnostic log, accessibility pass, prompt-eval golden set, real-model tuning (incl. large-doc edit-accuracy eval), error surfacing, settings screen.
 - **Phase 7 -- Comprehensive multi-agent audit (do once the app is feature-complete).** A series of thorough fan-out, multi-agent scans for remaining issues -- the parallel reviews during the build repeatedly surfaced real reliability and security problems, so make this a deliberate, budgeted pass rather than an afterthought. Fan out independent agents per dimension, then **adversarially verify** each finding (a second agent tries to refute it) before it makes the fix list, and prioritize by user impact. Dimensions to cover:
   - **Reliability:** every hardware/network seam (mic, STT socket, DB), error handling and surfacing (no silent failures), durability and the append-only invariants, retry/reconnect/timeout coverage, concurrency and races. This is the charter's "never lose the writing / never a silent dead mic" surface.

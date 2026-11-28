@@ -189,14 +189,6 @@ export const updateSettingsAction = z.object({
   chatCompactThreshold: z.number().int().positive().optional(),
 });
 
-// -- Research -------------------------------------------------------------
-
-export const researchAction = z.object({
-  type: z.literal("research"),
-  // Only ever emitted when the user explicitly asks; never autonomously.
-  queries: z.array(z.string().min(1)).min(1),
-});
-
 // -- Meta -----------------------------------------------------------------
 
 export const downloadDiagnosticsAction = z.object({
@@ -232,7 +224,6 @@ export const actionSchema = z.discriminatedUnion("type", [
   downloadDocumentAction,
   setListeningAction,
   updateSettingsAction,
-  researchAction,
   downloadDiagnosticsAction,
   continueAction,
 ]);

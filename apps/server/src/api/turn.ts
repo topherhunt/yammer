@@ -14,26 +14,25 @@ import { buildSystemPrompt, renderUserMessage } from "./prompt";
 import { turnRequestSchema } from "./validation";
 import { debugLog } from "../debug";
 import { llmModel } from "../llm-model";
-import type { Repos } from "../db/repos";
 import type { LookupCall } from "../db/schema";
-import { LOOKUP_TOOLS, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
+import { LOOKUP_TOOLS, type LookupDeps, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
 import { type PendingTurnLog, prepareTurnLog, writeTurnLog } from "./turn-log";
 
 /** The turn's lookups, dated by the user's `clock`, each run appended to `calls` for
  * the turn log. `onRun` fires before each one runs. */
 function recordingLookups(
-  repos: Repos,
+  deps: LookupDeps,
   userId: string,
   clock: Clock,
   calls: LookupCall[],
-  onRun: (name: string) => void,
+  onRun: (name: string, input: unknown) => void,
 ): LookupTools {
   return {
     tools: LOOKUP_TOOLS,
     maxCalls: MAX_LOOKUPS,
     async run(name, input) {
-      onRun(name);
-      const result = await runLookup(repos, userId, name, input, clock);
+      onRun(name, input);
+      const result = await runLookup(deps, userId, name, input, clock);
       calls.push({ name, input, result });
       return result;
     },
@@ -105,7 +104,7 @@ export async function handleTurn(
   try {
     llmResult = await deps.llm.complete({
       ...llmReq,
-      lookups: recordingLookups(deps.repos, user.id, context.clock, lookups, () => {}),
+      lookups: recordingLookups(deps, user.id, context.clock, lookups, () => {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -172,8 +171,8 @@ function streamTurn(
           let emittedActions = 0;
           const streamReq: LlmRequest = {
             ...llmReq,
-            lookups: recordingLookups(deps.repos, user.id, clock, lookups, (name) =>
-              send({ type: "status", text: lookupStatus(name) }),
+            lookups: recordingLookups(deps, user.id, clock, lookups, (name, input) =>
+              send({ type: "status", text: lookupStatus(name, input) }),
             ),
           };
           llmResult = await deps.llm.completeStreaming!(streamReq, (delta) => {

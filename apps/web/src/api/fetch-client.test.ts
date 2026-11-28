@@ -324,26 +324,6 @@ describe("FetchApiClient.persistSettings", () => {
   });
 });
 
-describe("FetchApiClient.research", () => {
-  it("POSTs queries with the log ids and returns the digested note plus its billed usage", async () => {
-    const usage = { sttSeconds: 0, inputTokens: 800, cachedInputTokens: 0, outputTokens: 120 };
-    const { calls } = stubFetch({
-      "POST /api/research": {
-        note: "Digest of findings.",
-        sources: [{ title: "T", url: "https://x" }],
-        usage,
-      },
-    });
-    const client = new FetchApiClient(BASE);
-
-    const result = await client.research(["als assistive tech"], { sessionId: "s1", turnId: "t1" });
-    expect(result.note).toBe("Digest of findings.");
-    // Usage is threaded through so the store can fold it into the spend meter.
-    expect(result.usage).toEqual(usage);
-    expect(calls[0]!.body).toEqual({ queries: ["als assistive tech"], sessionId: "s1", turnId: "t1" });
-  });
-});
-
 describe("FetchApiClient.reportTurnOutcome", () => {
   it("POSTs the outcome to the turn's outcome endpoint", async () => {
     const { calls } = stubFetch({ "POST /api/turns/t1/outcome": { ok: true } });

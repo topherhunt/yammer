@@ -33,7 +33,7 @@ import { userClock } from "../util/clock";
 
 // The Zustand store is the edge: it holds AppState, drives the pure reducer with
 // validated actions, and carries out the Effect[] the reducer returns (persist,
-// load, research, scroll, clipboard, download, SFX). The UI is a pure function
+// load, scroll, clipboard, download, SFX). The UI is a pure function
 // of `app`. Voice/LLM/network are injected (ApiClient, SttProvider) so the whole
 // store is testable with mocks and never touches a real API.
 
@@ -46,10 +46,8 @@ const MAX_TURN_ATTEMPTS = 3;
 /** Linear backoff base between turn retries (multiplied by the attempt number). */
 const TURN_RETRY_DELAY_MS = 400;
 /** Why the model runs again without the user speaking, and what it is told. */
-type FollowUpReason = "research" | "read_version" | "continue";
+type FollowUpReason = "read_version" | "continue";
 const FOLLOW_UP_CUES: Record<FollowUpReason, string> = {
-  research:
-    "(The web research you requested is complete and its findings are in the conversation above. Now fulfill my ORIGINAL request using those findings -- e.g. write what I asked for. Do not search again.)",
   read_version: READ_VERSION_CONTINUE_CUE,
   continue: CONTINUE_CUE,
 };
@@ -84,9 +82,6 @@ export interface AppStore {
   /** True while capture is suspended because the tab/window is backgrounded (mode is
    * still "listening", auto-resumes on focus). Drives the grayed-out mic + label. */
   micBackgrounded: boolean;
-  /** True while the web-research pipeline is running (search -> read -> digest), so
-   * the view can show a spinner -- the work continues after the triggering turn. */
-  researching: boolean;
   /** The id of the LAST user message included in the LLM turn currently in flight,
    * so the view can show a "working" spinner beside it. Messages after it are queued
    * (spoken while the turn ran) and not yet seen by the model. Null when idle. */
@@ -494,26 +489,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       set((s) => ({ app: { ...s.app, documents } }));
     }
 
-    async function handleResearch(queries: string[], turnId: string | null): Promise<void> {
-      // The reducer already pushed "Searching the web…" when the research action
-      // ran; stage the next status before the (single) server round-trip that
-      // reads + digests, then land the digested note as a research entry. Its
-      // billed usage is folded into the spend meter exactly like a turn's usage.
-      // `researching` keeps a spinner up because this work outlives the turn.
-      set({ researching: true });
-      try {
-        pushEntry({ kind: "thinking", id: newId(), at: now(), status: "Reading results…" });
-        const { note, usage } = await deps.api.research(queries, { sessionId, turnId });
-        pushEntry({ kind: "research", id: newId(), at: now(), summary: note });
-        set((s) => ({ usages: [...s.usages, usage] }));
-      } finally {
-        set({ researching: false });
-      }
-      // Re-invoke the model so it ACTS on the findings (writes the thing the user
-      // asked for) instead of leaving the note sitting in the chat.
-      requestFollowUp("research");
-    }
-
     async function handleExport(
       documentId: string,
       format: "md" | "docx",
@@ -602,12 +577,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
               deps.api.renameDocument(effect.documentId, effect.name),
             );
             break;
-          case "run_research":
-            {
-              const turnId = currentTurnId;
-              runGuarded("Research", () => handleResearch(effect.queries, turnId));
-            }
-            break;
           case "continue_turn":
             requestFollowUp(effect.reason);
             break;
@@ -686,8 +655,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
     // turn tells the server how much of that chat it repeats (the log stores only
     // the new lines). Updated when a request is sent, whatever its fate.
     let lastSent: { turnId: string; chat: { role: string; text: string }[] } | null = null;
-    // The turn being applied, so a research run it starts is logged against it.
-    let currentTurnId: string | null = null;
     // Settle when the in-flight turn finishes and when its outcome report lands, so
     // a diagnostics download the turn itself asked for still includes that turn.
     let turnSettled: Promise<void> = Promise.resolve();
@@ -732,7 +699,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
     // during an in-flight turn simply wait for the next coalesced batch.
     const pendingUtterances: PendingUtterance[] = [];
     let processingTurns = false;
-    // A follow-up turn the model asked for (continue_turn effect, research), and how
+    // A follow-up turn the model asked for (continue_turn effect), and how
     // many the current spoken command has run.
     let pendingFollowUp: FollowUpReason | null = null;
     let followUpsUsed = 0;
@@ -794,12 +761,12 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
     async function processTurns(): Promise<void> {
       try {
         for (;;) {
-          // A turn must see what earlier turns' effects (a document load, research)
+          // A turn must see what earlier turns' effects (a document load)
           // leave behind, so it waits for them.
           while (effectWork.size > 0) await Promise.all(effectWork);
           // Words spoken mid-chain replace a pending `continue` (they may be "stop"; the
-          // model sees the chain so far and resumes it if they weren't). Research and
-          // read_version follow-ups deliver data the request needs, so they run first.
+          // model sees the chain so far and resumes it if they weren't). A read_version
+          // follow-up delivers data the request needs, so it runs first.
           if (pendingFollowUp === "continue" && pendingUtterances.length > 0) pendingFollowUp = null;
           if (pendingFollowUp !== null) {
             const cue = FOLLOW_UP_CUES[pendingFollowUp];
@@ -882,7 +849,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             ...(sttSeconds !== undefined ? { sttSeconds } : {}),
           };
           lastSent = { turnId, chat: context.recentChat };
-          currentTurnId = turnId;
           // Per raw action, by position: what happened when the store applied it.
           const actionStatuses: TurnOutcome["actions"] = [];
           const applyRaw = (raw: unknown) => {
@@ -1022,7 +988,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       } catch (err) {
         surfaceError(`Turn failed: ${errMessage(err)}`);
       } finally {
-        currentTurnId = null;
         set({ sttPhase: "idle", workingAnchorId: null });
         settle();
       }
@@ -1035,7 +1000,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       micLevel: 0,
       interimTranscript: "",
       micBackgrounded: false,
-      researching: false,
       workingAnchorId: null,
       sttPhase: "idle",
       listeningPhase: "idle",

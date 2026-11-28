@@ -136,38 +136,6 @@ describe("submitTranscript turn loop", () => {
     expect(store.getState().workingAnchorId).toBeNull(); // cleared when done
   });
 
-  it("re-invokes the model after research so it ACTS on the findings (not a dead-end)", async () => {
-    let turnCalls = 0;
-    const { store } = makeStore({
-      api: {
-        researchSummary: "Penguins forage in coordinated groups at depth.",
-        turnResponder: () => {
-          turnCalls += 1;
-          // Turn 1: request research. The auto-continuation (turn 2) uses the note.
-          return turnCalls === 1
-            ? { actions: [{ type: "research", queries: ["penguin foraging"] }], usage, raw: {} }
-            : {
-                chatMessage: "Here's your limerick.",
-                actions: [{ type: "insert_text", position: "end", text: " a limerick" }],
-                usage,
-                raw: {},
-              };
-        },
-      },
-    });
-
-    await store.getState().submitTranscript("research penguins then write a limerick");
-    // The research pipeline + the auto-continuation run beyond the first turn.
-    for (let i = 0; i < 6; i++) await flush();
-
-    // The model was invoked a SECOND time and acted on the findings.
-    expect(turnCalls).toBe(2);
-    const kinds = store.getState().app.chat.map((e) => e.kind);
-    expect(kinds).toContain("research"); // the digested note landed in the chat
-    expect(store.getState().app.activeDocument?.text).toContain("a limerick");
-    expect(store.getState().researching).toBe(false); // spinner flag cleared
-  });
-
   it("re-invokes the model after read_version so a one-paragraph restore finishes without the user speaking again", async () => {
     // v0 had the wording the user wants back; v1 (current) rewrote it.
     const v1 = createVersion({
@@ -304,34 +272,37 @@ describe("submitTranscript turn loop", () => {
     expect(reply).toBeGreaterThan(status);
   });
 
-  it("holds a command spoken during research until research and its follow-up finish", async () => {
-    let releaseResearch!: () => void;
+  it("holds a command spoken during a document load until the load lands, then sees the loaded document", async () => {
+    let releaseLoad!: () => void;
     const { store, api } = makeStore({
       api: {
+        documentPayloads: {
+          w: {
+            document: { id: "w", name: "Woodchucks", text: "How much wood", currentVersionId: "w0", currentSeq: 0 },
+            history: [],
+          },
+        },
         turnResponder: (req) =>
-          req.transcript === "research penguins"
-            ? { actions: [{ type: "research", queries: ["penguins"] }], usage, raw: {} }
+          req.transcript === "open woodchucks"
+            ? { actions: [{ type: "load_document", documentId: "w" }], usage, raw: {} }
             : { actions: [], usage, raw: {} },
       },
     });
-    const research = api.research.bind(api);
-    api.research = async (...args) => {
-      await new Promise<void>((r) => (releaseResearch = r));
-      return research(...args);
+    const getDocument = api.getDocument.bind(api);
+    api.getDocument = async (...args) => {
+      await new Promise<void>((r) => (releaseLoad = r));
+      return getDocument(...args);
     };
 
-    await store.getState().submitTranscript("research penguins");
+    await store.getState().submitTranscript("open woodchucks");
     const spoken = store.getState().submitTranscript("and make it short");
     for (let i = 0; i < 5; i++) await flush();
     expect(api.turnRequests).toHaveLength(1);
 
-    releaseResearch();
+    releaseLoad();
     await spoken;
-    expect(api.turnRequests.map((r) => r.transcript.slice(0, 20))).toEqual([
-      "research penguins",
-      "(The web research yo",
-      "and make it short",
-    ]);
+    expect(api.turnRequests.map((r) => r.transcript)).toEqual(["open woodchucks", "and make it short"]);
+    expect(api.turnRequests[1]!.documentId).toBe("w");
   });
 
   it("skips a malformed streamed action + surfaces it, applying the valid ones (no whole-turn retry)", async () => {
@@ -443,28 +414,6 @@ describe("turn log ids and outcomes", () => {
     expect(api.turnRequests[1]!.prevTurnId).toBe(api.turnRequests[0]!.turnId);
   });
 
-  it("logs research started by a turn against that turn, and UI-started research against none", async () => {
-    let calls = 0;
-    const { store, api } = makeStore({
-      api: {
-        turnResponder: () => {
-          calls += 1;
-          return calls === 1
-            ? { actions: [{ type: "research", queries: ["q"] }], usage, raw: {} }
-            : { actions: [], usage, raw: {} };
-        },
-      },
-    });
-    await store.getState().submitTranscript("look it up");
-    for (let i = 0; i < 6; i++) await flush();
-    store.getState().dispatch({ type: "research", queries: ["by hand"] });
-    for (let i = 0; i < 6; i++) await flush();
-
-    expect(api.researchLogIds).toEqual([
-      { sessionId: "session-1", turnId: api.turnRequests[0]!.turnId },
-      { sessionId: "session-1", turnId: null },
-    ]);
-  });
 });
 
 describe("STT wiring", () => {
@@ -943,50 +892,6 @@ describe("effect failure surfacing", () => {
 
     expect(store.getState().app.chat.at(-1)).toMatchObject({ kind: "error" });
     expect(store.getState().lastError).toMatch(/loading the document/i);
-  });
-});
-
-describe("research turn UX", () => {
-  it("stages thinking-status, lands the digested note, and folds usage into the meter", async () => {
-    const researchUsage = {
-      sttSeconds: 0,
-      inputTokens: 500,
-      cachedInputTokens: 0,
-      outputTokens: 80,
-    };
-    const { store } = makeStore({
-      initial: openDocState,
-      api: { researchSummary: "ALS AAC devices summary.", researchUsage },
-    });
-
-    // The research action is what the LLM (or a UI control) dispatches.
-    store.getState().dispatch({ type: "research", queries: ["als aac"] });
-    await flush();
-
-    const chat = store.getState().app.chat;
-    // Staged thinking status: reducer emits "Searching…", the effect emits "Reading…".
-    const statuses = chat
-      .filter((e) => e.kind === "thinking")
-      .map((e) => (e as { status: string }).status);
-    expect(statuses).toEqual(["Searching the web…", "Reading results…"]);
-
-    // The digested note lands as a research entry (not raw pages).
-    const research = chat.find((e) => e.kind === "research");
-    expect(research).toMatchObject({ kind: "research", summary: "ALS AAC devices summary." });
-
-    // Research usage is folded into the spend-meter totals just like a turn.
-    expect(store.getState().usages).toContainEqual(researchUsage);
-  });
-
-  it("surfaces an error (not a silent drop) when the research call fails", async () => {
-    const { store, api } = makeStore({ initial: openDocState });
-    api.research = () => Promise.reject(new Error("tavily down"));
-
-    store.getState().dispatch({ type: "research", queries: ["x"] });
-    await flush();
-
-    expect(store.getState().app.chat.at(-1)).toMatchObject({ kind: "error" });
-    expect(store.getState().lastError).toMatch(/research/i);
   });
 });
 

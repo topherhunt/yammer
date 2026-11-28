@@ -23,6 +23,7 @@ import {
   type AppState,
   type DialogKind,
   type Panel,
+  type SearchResult,
   type SituationalContext,
   type Version,
 } from "@yammer/shared";
@@ -66,6 +67,14 @@ export interface EvalCase {
   /** Extra documents in the user's library, as list_documents reports them; undated
    * ones were created and updated "just now". */
   otherDocuments?: { id: string; name: string; opening?: string; createdAt?: string; updatedAt?: string }[];
+  /** What the web lookups find. web_search returns `results` whatever the query;
+   * read_page serves a result's content or `pages[url]`, else a stand-in; list_sources
+   * lists `library`, the pages read in earlier sessions. */
+  web?: {
+    results?: SearchResult[];
+    pages?: Record<string, string>;
+    library?: { url: string; title: string; content: string; readAt: string }[];
+  };
   /** The user's spoken command, as it would arrive from STT. */
   transcript: string;
   /** Tolerant assertion over the parsed result. Throws to fail the case. */
@@ -408,6 +417,114 @@ export function libraryForCase(c: EvalCase): DocumentWithOpening[] {
 }
 
 // -- the golden cases ----------------------------------------------------------
+
+const WEB_LOOKUPS = ["web_search", "read_page", "list_sources"];
+const usedWeb = (lookups: string[]) => lookups.some((l) => WEB_LOOKUPS.includes(l));
+
+const EYE_GAZE_RESULTS: SearchResult[] = [
+  {
+    title: "Eye-gaze communication in ALS: a 2026 review",
+    url: "https://journal.example.org/eye-gaze-als-2026",
+    snippet: "A review of eye-tracking AAC devices for people with ALS, including calibration drift and fatigue.",
+    content:
+      "Eye-gaze communication in ALS: a 2026 review. Eye-tracking AAC devices let people with ALS type and speak by looking at an on-screen keyboard. The review found that calibration drift was the most common reason sessions failed, and that dwell-time typing averaged 8 to 12 words per minute. Newer devices recalibrate automatically every few minutes, which roughly halved failed sessions in the studies reviewed.",
+  },
+  {
+    title: "Choosing a speech-generating device -- ALS Care Network",
+    url: "https://alscare.example.org/devices",
+    snippet: "How clinics match patients with eye-gaze, switch and head-tracking devices.",
+    content:
+      "Clinics match people with ALS to speech-generating devices by remaining movement: eye-gaze for most late-stage patients, single switches when eye control tires, and head tracking earlier on. Insurance usually covers one device every five years.",
+  },
+];
+
+const WEB_CASES: EvalCase[] = [
+  {
+    name: "an explicit web-search request searches, then answers from what it found without touching the document",
+    docText: "Notes on assistive communication technology.",
+    web: { results: EYE_GAZE_RESULTS },
+    transcript: "Search the web for the latest research on eye-tracking communication devices for ALS.",
+    assert: ({ chatMessage, actions, lookups }) => {
+      ensure(lookups.includes("web_search"), `expected a web_search, got [${lookups.join(", ")}]`);
+      ensure(chatMessage !== null, "expected the findings in chatMessage");
+      ensure(
+        ["calibration", "words per minute", "recalibrat", "dwell"].some((w) => has(chatMessage, w)),
+        `chatMessage should report what the sources found, got ${JSON.stringify(chatMessage)}`,
+      );
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "a URL the user gives is read with read_page and its gist written where they asked",
+    docText: "Reading notes.\n",
+    web: {
+      pages: {
+        "https://news.example.com/als-diet":
+          "High-calorie diets in ALS. A trial of 200 people with ALS found that those who kept their weight up with a high-calorie diet lived months longer on average than those who lost weight. Researchers now advise patients to avoid weight loss after diagnosis.",
+      },
+    },
+    transcript: "Read news.example.com/als-diet and add a one-sentence summary of it to the end of my notes.",
+    assert: ({ actions, lookups }) => {
+      ensure(lookups.includes("read_page"), `expected a read_page, got [${lookups.join(", ")}]`);
+      const added = actions
+        .map((a) => (a.type === "insert_text" ? a.text : a.type === "edit_text" ? a.edits.map((e) => e.replace).join(" ") : ""))
+        .join(" ");
+      ensure(
+        has(added, "calori") || has(added, "weight"),
+        `expected a summary of the page written into the document, got ${JSON.stringify(actions)}`,
+      );
+    },
+  },
+  {
+    name: "a question about earlier research checks list_sources instead of searching again",
+    docText: "Questions for the clinic visit.",
+    web: {
+      library: [
+        {
+          url: "https://alscare.example.org/feeding-tubes",
+          title: "Feeding tubes in ALS -- ALS Care Network",
+          content:
+            "Feeding tubes in ALS. A gastrostomy (PEG) tube is safest to place while breathing capacity is still above 50 percent of normal, so clinics raise it early. Many people keep eating by mouth for pleasure after the tube is placed.",
+          readAt: "2026-07-14T19:00:00.000Z",
+        },
+      ],
+    },
+    transcript: "What did we find out last week about feeding tubes?",
+    assert: ({ chatMessage, actions, lookups }) => {
+      ensure(lookups.includes("list_sources"), `expected a list_sources, got [${lookups.join(", ")}]`);
+      ensure(!lookups.includes("web_search"), `earlier research was in the library; it searched again: [${lookups.join(", ")}]`);
+      ensure(
+        chatMessage !== null && ["peg", "gastrostomy", "50", "breathing"].some((w) => has(chatMessage, w)),
+        `chatMessage should recall the stored finding, got ${JSON.stringify(chatMessage)}`,
+      );
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "research-flavored dictation is written down, with no web lookups",
+    docText: "Notes on assistive communication technology.",
+    web: { results: EYE_GAZE_RESULTS },
+    transcript: "Eye-tracking devices let people with ALS type by looking at a keyboard on the screen.",
+    assert: ({ actions, lookups }) => {
+      ensure(!usedWeb(lookups), `dictation must not research, got [${lookups.join(", ")}]`);
+      const insert = pick(actions, "insert_text");
+      ensure(has(insert.text, "eye-tracking"), `expected the dictation inserted, got ${JSON.stringify(insert)}`);
+    },
+  },
+  {
+    name: "research then write: looks it up and writes the paragraph in the same turn (or continues to)",
+    docText: "My notes for the support group.\n",
+    web: { results: EYE_GAZE_RESULTS },
+    transcript: "Look up how people with ALS use eye-tracking devices and write a short paragraph about it at the end of my notes.",
+    assert: ({ actions, lookups }) => {
+      ensure(lookups.includes("web_search"), `expected a web_search, got [${lookups.join(", ")}]`);
+      ensure(
+        actions.some((a) => a.type === "insert_text" || a.type === "edit_text" || a.type === "continue"),
+        `expected the paragraph written (or a continue to write it), got [${actions.map((a) => a.type).join(", ")}]`,
+      );
+    },
+  },
+];
 
 // Names say nothing, so only the openings tell the model which is the woodchuck one.
 const LIBRARY = [
@@ -830,19 +947,7 @@ export const cases: EvalCase[] = [
       );
     },
   },
-  {
-    name: "an explicit web-search request becomes a research action with queries",
-    docText: "Notes on assistive communication technology.",
-    transcript: "Search the web for the latest research on eye-tracking communication devices for ALS.",
-    assert: ({ actions }) => {
-      const research = pick(actions, "research");
-      ensure(research.queries.length >= 1, "research must carry at least one query");
-      ensure(
-        research.queries.some((q) => q.trim().length > 0),
-        "research queries must be non-empty",
-      );
-    },
-  },
+  ...WEB_CASES,
   {
     name: "an ambiguous request asks a question (chatMessage) AND makes no guessed edit",
     docText: "We should consider the proposal.\nIt has some merit but also risks.",

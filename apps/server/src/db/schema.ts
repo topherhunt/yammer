@@ -117,22 +117,21 @@ export const promptTexts = sqliteTable("prompt_texts", {
   createdAt: text("created_at").notNull(),
 });
 
-export const researchRuns = sqliteTable("research_runs", {
-  id: text("id").primaryKey(),
-  userId: text("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  sessionId: text("session_id").notNull(),
-  turnId: text("turn_id"),
-  createdAt: text("created_at").notNull(),
-  queries: json("queries").notNull().$type<string[]>(),
-  trace: json("trace").notNull().$type<ResearchTrace>(),
-  promptHash: text("prompt_hash"),
-  llmModel: text("llm_model"),
-  note: text("note"),
-  usage: json("usage").$type<Usage>(),
-  error: text("error"),
-});
+export const webPages = sqliteTable(
+  "web_pages",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    fetchedAt: text("fetched_at").notNull(),
+    lastReadAt: text("last_read_at"),
+  },
+  (t) => [uniqueIndex("web_pages_user_url_idx").on(t.userId, t.url)],
+);
 
 /** One chat line as the model saw it. */
 export type ChatLine = { role: string; text: string };
@@ -144,12 +143,5 @@ export interface LookupCall {
   result: string;
 }
 
-/** What a research run searched and read (URLs and sizes only, never page text). */
-export interface ResearchTrace {
-  results: { title: string; url: string }[];
-  pages: ({ url: string; chars: number } | { url: string; error: string })[];
-  searchErrors: { query: string; error: string }[];
-}
-
 /** The full schema object, passed to drizzle() so the relational config is set. */
-export const schema = { users, documents, versions, turns, promptTexts, researchRuns };
+export const schema = { users, documents, versions, turns, promptTexts, webPages };

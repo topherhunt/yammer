@@ -40,6 +40,11 @@ export function PrivacyPolicy() {
           edit history are stored so you can access and restore them.
         </li>
         <li>
+          <strong>Your research.</strong> The text of web pages Yammer finds or
+          reads for you is kept so it can recall earlier research without
+          fetching the pages again.
+        </li>
+        <li>
           <strong>Voice and commands.</strong> Your speech is transcribed to text
           to operate the app. We store the resulting transcripts, the app's
           responses, and usage/cost records (for the in-app spend meter and
@@ -62,13 +67,14 @@ export function PrivacyPolicy() {
       <ul className="list-disc space-y-2 pl-6">
         <li><strong>Google</strong> &mdash; sign-in.</li>
         <li><strong>OpenAI</strong> &mdash; speech-to-text transcription and interpreting your commands.</li>
-        <li><strong>Tavily</strong> &mdash; web search, only when you explicitly ask Yammer to research something.</li>
+        <li><strong>Tavily</strong> &mdash; web search and page reading, only when you ask Yammer to research something or read a page.</li>
       </ul>
       <p>We do not sell your data, show ads, or use third-party analytics or trackers.</p>
 
       <H2>Retention and control</H2>
       <p>
         Your documents and history remain until you delete them or your account.
+        Saved research remains until you delete your account.
         You can request deletion of your account and associated data at any time.
       </p>
 

@@ -6,20 +6,19 @@
 
 import type { Version } from "@yammer/shared";
 import { rebuildContext } from "@yammer/core";
-import type { Repos, ResearchRun, Turn } from "../db/repos";
+import type { Repos, Turn } from "../db/repos";
 import type { ChatLine, LookupCall } from "../db/schema";
 import { renderUserMessage } from "./prompt";
 import { sha256 } from "./turn-log";
 
-export const DIAGNOSTICS_FORMAT = "yammer-diagnostics/2";
+export const DIAGNOSTICS_FORMAT = "yammer-diagnostics/3";
 
 const HOW_TO_READ = [
-  "sessions[].timeline is every LLM turn and research run of a session (one page load), oldest first.",
+  "sessions[].timeline is every LLM turn of a session (one page load), oldest first.",
   "What the model saw on a turn = systemPrompts[turn.systemPromptHash] as the system prompt, systemPrompts[turn.envelopeSchemaHash] as the yammer_turn tool's input schema, and a user message rendered from: turn.context (dialog, panel, listening, cursor, chatSummary) + the document text of version turn.documentVersionSeq (in `versions`, numbered by line) + the edit-history list of versions v0..that seq + the chat (the previous turn's chat, first chatKeep lines, then chatAdded) + the opened version (turn.context.openedVersionSeq) + turn.transcript.",
-  "turn.lookups lists, in order, the read-only tools the model called after that user message and before it answered; each result is exactly the text it got back. Their definitions are LOOKUP_TOOLS in apps/server/src/api/lookups.ts.",
+  "turn.lookups lists, in order, the lookup tools (documents and web research) the model called after that user message and before it answered; each result is exactly the text it got back. Their definitions are LOOKUP_TOOLS in apps/server/src/api/lookups.ts.",
   "turn.rebuild.verified = true means the server re-rendered that user message from stored data and it hashes identically to what was sent. Anything else (false, or an error) means the rebuild is NOT what the model saw.",
   "turn.response is the model's raw answer (actions are unvalidated). llmRawResponse is included only when the turn did not apply cleanly. turn.outcome is what the client did with each action, by position: applied, rejected by the reducer (error), or invalid (failed the schema). A missing outcome means the client never reported one (e.g. the tab closed).",
-  "Research runs store result URLs and page sizes, never page text; the digested note is what the model later saw.",
   "`versions` holds the full text of every version of `document`. Turns on other documents are verified but their versions are not included.",
 ].join("\n");
 
@@ -49,20 +48,6 @@ interface TurnEntry {
   outcome: Turn["outcome"];
 }
 
-interface ResearchEntry {
-  kind: "research";
-  id: string;
-  createdAt: string;
-  turnId: string | null;
-  queries: string[];
-  trace: ResearchRun["trace"];
-  promptHash: string | null;
-  llmModel: string | null;
-  note: string | null;
-  usage: unknown;
-  error: string | null;
-}
-
 export async function buildDiagnostics(
   repos: Repos,
   userId: string,
@@ -76,10 +61,7 @@ export async function buildDiagnostics(
     ? await repos.turns.sessionIdsForDocument(userId, documentId)
     : [];
   if (!sessionIds.includes(currentSessionId)) sessionIds.push(currentSessionId);
-  const [turns, research] = await Promise.all([
-    repos.turns.listForSessions(userId, sessionIds),
-    repos.researchRuns.listForSessions(userId, sessionIds),
-  ]);
+  const turns = await repos.turns.listForSessions(userId, sessionIds);
 
   // Versions of every document the turns were based on, for the rebuild.
   const versionsByDoc = new Map<string, Version[]>();
@@ -90,31 +72,14 @@ export async function buildDiagnostics(
   }
 
   const chatById = new Map<string, ChatLine[]>();
-  const entries = new Map<string, (TurnEntry | ResearchEntry)[]>(sessionIds.map((s) => [s, []]));
+  const entries = new Map<string, TurnEntry[]>(sessionIds.map((s) => [s, []]));
   for (const t of turns) {
     const chat = turnChat(t, chatById);
     chatById.set(t.id, chat);
     entries.get(t.sessionId)!.push(turnEntry(t, chat, versionsByDoc));
   }
-  for (const r of research) {
-    entries.get(r.sessionId)!.push({
-      kind: "research",
-      id: r.id,
-      createdAt: r.createdAt,
-      turnId: r.turnId,
-      queries: r.queries,
-      trace: r.trace,
-      promptHash: r.promptHash,
-      llmModel: r.llmModel,
-      note: r.note,
-      usage: r.usage,
-      error: r.error,
-    });
-  }
-
   const hashes = new Set<string>();
   for (const t of turns) hashes.add(t.systemPromptHash).add(t.envelopeSchemaHash);
-  for (const r of research) if (r.promptHash) hashes.add(r.promptHash);
 
   return {
     generatedAt: new Date().toISOString(),

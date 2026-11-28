@@ -15,7 +15,7 @@ export function VoiceToast() {
   const chat = useAppStore((s) => s.app.chat);
   const onDocument = useAppStore((s) => s.app.activePanel === "document");
   const interim = useAppStore((s) => s.interimTranscript);
-  const busy = useAppStore((s) => s.workingAnchorId !== null || s.researching);
+  const busy = useAppStore((s) => s.workingAnchorId !== null);
   const [seenThroughId, setSeenThroughId] = useState<string | null>(null);
   const [typed, setTyped] = useState({ key: "", chars: 0 });
   // The toast's lastId + length when it began leaving: new text cancels the exit.

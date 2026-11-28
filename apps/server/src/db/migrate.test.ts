@@ -16,7 +16,7 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql"];
+    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql"];
     expect(all.map((m) => m.name)).toEqual(names);
 
     expect(applyMigrations(sqlite, all)).toEqual(names);
@@ -24,11 +24,11 @@ describe("applyMigrations", () => {
     expect(tableNames(sqlite)).toEqual([
       "documents",
       "prompt_texts",
-      "research_runs",
       "schema_migrations",
       "turns",
       "users",
       "versions",
+      "web_pages",
     ]);
     expect(applyMigrations(sqlite, all)).toEqual([]);
   });
@@ -59,6 +59,22 @@ describe("applyMigrations", () => {
       listening: "listening",
       clock: { now: "2026-07-20T14:00:00.000Z", timeZone: "UTC" },
     });
+  });
+
+  it("drops the research log, research runs included, and keeps one web page per user and URL", () => {
+    const sqlite = openSqlite(":memory:");
+    const all = readMigrations();
+    applyMigrations(sqlite, all.slice(0, 3));
+    sqlite.exec(`INSERT INTO "users" ("id", "google_sub", "email", "name", "created_at", "settings") VALUES ('u', 'g', 'e', 'n', 'c', '{}')`);
+    sqlite.exec(
+      `INSERT INTO "research_runs" ("id", "user_id", "session_id", "created_at", "queries", "trace") VALUES ('r', 'u', 's', 'c', '[]', '{}')`,
+    );
+    applyMigrations(sqlite, all);
+    expect(tableNames(sqlite)).not.toContain("research_runs");
+
+    const insertPage = `INSERT INTO "web_pages" ("id", "user_id", "url", "title", "content", "fetched_at") VALUES (?, 'u', 'https://x.test', 't', 'c', 'f')`;
+    sqlite.prepare(insertPage).run("p1");
+    expect(() => sqlite.prepare(insertPage).run("p2")).toThrow(/UNIQUE/);
   });
 
   it("applies only the migrations added since the last run", () => {

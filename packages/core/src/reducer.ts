@@ -564,16 +564,6 @@ export function applyAction(
       };
     }
 
-    case "research": {
-      const next = withChat(state, {
-        kind: "thinking",
-        id: ctx.newId(),
-        at: ctx.now(),
-        status: "Searching the web…",
-      });
-      return { state: next, effects: [{ type: "run_research", queries: action.queries }] };
-    }
-
     case "download_diagnostics":
       return {
         state,

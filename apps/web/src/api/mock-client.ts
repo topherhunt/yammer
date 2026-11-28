@@ -4,7 +4,6 @@ import type {
   Settings,
   SortKey,
   TurnOutcome,
-  Usage,
   Version,
 } from "@yammer/shared";
 import { zeroUsage } from "@yammer/shared";
@@ -12,8 +11,6 @@ import type {
   ApiClient,
   DocumentPayload,
   PersistUndo,
-  ResearchLogIds,
-  ResearchResult,
   TurnRequest,
   TurnStreamCallbacks,
 } from "./client";
@@ -28,9 +25,6 @@ export interface MockApiConfig {
   turnResponder?: (req: TurnRequest) => LlmResult;
   documents?: DocumentMeta[];
   documentPayloads?: Record<string, DocumentPayload>;
-  researchSummary?: string;
-  /** Usage the research pipeline reports as billed, folded into the spend meter. */
-  researchUsage?: Usage;
   /** The server's part of the diagnostic log; defaults to a small stand-in. */
   diagnostics?: Record<string, unknown>;
   /** Called on every persistVersion attempt (1-based `attempt`) before the
@@ -47,12 +41,7 @@ export class MockApiClient implements ApiClient {
   private readonly turnResponder?: (req: TurnRequest) => LlmResult;
   private documents: DocumentMeta[];
   private readonly payloads: Record<string, DocumentPayload>;
-  private readonly researchSummary: string;
-  private readonly researchUsage: Usage;
   private readonly diagnostics?: Record<string, unknown>;
-  /** Queries passed to research(), so tests can assert what was requested. */
-  readonly researchRequests: string[][] = [];
-  readonly researchLogIds: ResearchLogIds[] = [];
   readonly turnOutcomes: { turnId: string; outcome: TurnOutcome }[] = [];
   /** Arguments passed to getDiagnostics(), so tests can assert the download. */
   readonly diagnosticsRequests: { sessionId: string; documentId: string | null }[] = [];
@@ -75,8 +64,6 @@ export class MockApiClient implements ApiClient {
     this.turnResponder = config.turnResponder;
     this.documents = [...(config.documents ?? [])];
     this.payloads = { ...(config.documentPayloads ?? {}) };
-    this.researchSummary = config.researchSummary ?? "No findings.";
-    this.researchUsage = config.researchUsage ?? zeroUsage;
     this.diagnostics = config.diagnostics;
     this.persistFailer = config.persistFailer;
   }
@@ -155,12 +142,6 @@ export class MockApiClient implements ApiClient {
 
   async persistSettings(settings: Settings): Promise<void> {
     this.persistedSettings.push(settings);
-  }
-
-  async research(queries: string[], log: ResearchLogIds): Promise<ResearchResult> {
-    this.researchRequests.push(queries);
-    this.researchLogIds.push(log);
-    return { note: this.researchSummary, usage: this.researchUsage };
   }
 
   async exportDocx(_documentId: string): Promise<Blob> {

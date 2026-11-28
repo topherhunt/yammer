@@ -464,20 +464,6 @@ describe("showing the document when its text changes", () => {
   });
 });
 
-describe("research", () => {
-  it("research posts a thinking status and requests the research effect", () => {
-    const { state, effects } = applyAction(
-      docState("x"),
-      { type: "research", queries: ["als speech devices"] },
-      makeCtx("ai"),
-    );
-    expect(lastChat(state.chat).kind).toBe("thinking");
-    expect(effects).toEqual([
-      { type: "run_research", queries: ["als speech devices"] },
-    ]);
-  });
-});
-
 describe("undo / redo (cursor walks the timeline, never cycles)", () => {
   // Build a 3-step document: "one" -> "one two" -> "one two three".
   function threeSteps() {

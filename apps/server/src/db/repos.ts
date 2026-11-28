@@ -18,10 +18,10 @@ import {
 import {
   documents,
   promptTexts,
-  researchRuns,
   turns,
   users,
   versions,
+  webPages,
 } from "./schema";
 import type { Database } from "./sqlite";
 
@@ -62,8 +62,18 @@ export interface User {
 /** One logged LLM request (see the `turns` table in drizzle/0000_init.sql). */
 export type Turn = typeof turns.$inferSelect;
 export type NewTurn = Omit<Turn, "userId" | "outcome">;
-export type ResearchRun = typeof researchRuns.$inferSelect;
-export type NewResearchRun = Omit<ResearchRun, "userId">;
+/** A page in the user's web library (see the `web_pages` table). */
+export type WebPage = Omit<typeof webPages.$inferSelect, "userId">;
+
+/** A library page as list_sources shows it: its text reduced to size and opening. */
+export interface WebPageListing {
+  url: string;
+  title: string;
+  fetchedAt: string;
+  lastReadAt: string;
+  chars: number;
+  opening: string;
+}
 
 export interface UsersRepo {
   findById(id: string): Promise<User | null>;
@@ -137,9 +147,17 @@ export interface PromptTextsRepo {
   getMany(hashes: string[]): Promise<Record<string, string>>;
 }
 
-export interface ResearchRunsRepo {
-  append(userId: string, run: NewResearchRun): Promise<ResearchRun>;
-  listForSessions(userId: string, sessionIds: string[]): Promise<ResearchRun[]>;
+export interface WebPagesRepo {
+  get(userId: string, url: string): Promise<WebPage | null>;
+  /** Store a page's text, replacing any earlier copy of the same URL but keeping
+   * when it was last read. */
+  save(userId: string, page: Omit<WebPage, "id" | "lastReadAt">): Promise<WebPage>;
+  /** Record that the model read the page at `url`; throws if it is not stored. */
+  markRead(userId: string, url: string, at: string): Promise<void>;
+  /** Pages the model has read, most recently read first, `opening` being the first
+   * `chars` characters. Each of `words` must appear (case-insensitively) in the
+   * page's title, URL or text. */
+  listRead(userId: string, words: string[], limit: number, chars: number): Promise<WebPageListing[]>;
 }
 
 export interface SettingsRepo {
@@ -154,7 +172,7 @@ export interface Repos {
   versions: VersionsRepo;
   turns: TurnsRepo;
   promptTexts: PromptTextsRepo;
-  researchRuns: ResearchRunsRepo;
+  webPages: WebPagesRepo;
   settings: SettingsRepo;
 }
 
@@ -643,22 +661,63 @@ export function createRepos(db: Database): Repos {
     },
   };
 
-  const researchRunsRepo: ResearchRunsRepo = {
-    async append(userId, run) {
-      const inserted = await db
-        .insert(researchRuns)
-        .values({ ...run, userId })
-        .returning();
-      return inserted[0]!;
+  const webPagesRepo: WebPagesRepo = {
+    async get(userId, url) {
+      const rows = await db
+        .select()
+        .from(webPages)
+        .where(and(eq(webPages.userId, userId), eq(webPages.url, url)));
+      if (!rows[0]) return null;
+      const { userId: _owner, ...page } = rows[0];
+      return page;
     },
 
-    async listForSessions(userId, sessionIds) {
-      if (sessionIds.length === 0) return [];
-      return db
-        .select()
-        .from(researchRuns)
-        .where(and(eq(researchRuns.userId, userId), inArray(researchRuns.sessionId, sessionIds)))
-        .orderBy(asc(researchRuns.createdAt));
+    async save(userId, page) {
+      const rows = await db
+        .insert(webPages)
+        .values({ id: randomUUID(), userId, ...page, lastReadAt: null })
+        .onConflictDoUpdate({
+          target: [webPages.userId, webPages.url],
+          set: { title: page.title, content: page.content, fetchedAt: page.fetchedAt },
+        })
+        .returning();
+      const { userId: _owner, ...saved } = rows[0]!;
+      return saved;
+    },
+
+    async markRead(userId, url, at) {
+      const updated = await db
+        .update(webPages)
+        .set({ lastReadAt: at })
+        .where(and(eq(webPages.userId, userId), eq(webPages.url, url)))
+        .returning({ id: webPages.id });
+      if (updated.length !== 1) {
+        throw new Error(`Cannot mark ${url} read: it is not in the user's web library.`);
+      }
+    },
+
+    async listRead(userId, words, limit, chars) {
+      const haystack = sql`lower(${webPages.title} || ' ' || ${webPages.url} || ' ' || ${webPages.content})`;
+      const rows = await db
+        .select({
+          url: webPages.url,
+          title: webPages.title,
+          fetchedAt: webPages.fetchedAt,
+          lastReadAt: webPages.lastReadAt,
+          chars: sql<number>`length(${webPages.content})`,
+          opening: sql<string>`substr(${webPages.content}, 1, ${chars})`,
+        })
+        .from(webPages)
+        .where(
+          and(
+            eq(webPages.userId, userId),
+            sql`${webPages.lastReadAt} IS NOT NULL`,
+            ...words.map((w) => sql`instr(${haystack}, ${w.toLowerCase()}) > 0`),
+          ),
+        )
+        .orderBy(desc(webPages.lastReadAt))
+        .limit(limit);
+      return rows.map((r) => ({ ...r, lastReadAt: r.lastReadAt! }));
     },
   };
 
@@ -692,7 +751,7 @@ export function createRepos(db: Database): Repos {
     versions: versionsRepo,
     turns: turnsRepo,
     promptTexts: promptTextsRepo,
-    researchRuns: researchRunsRepo,
+    webPages: webPagesRepo,
     settings: settingsRepo,
   };
 }

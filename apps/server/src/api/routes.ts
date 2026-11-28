@@ -27,7 +27,6 @@ import {
   googleConfigFromEnv,
 } from "../auth/google";
 import { handleTurn } from "./turn";
-import { handleResearch } from "./research";
 import { buildDiagnostics } from "./diagnostics";
 import { exportDocument } from "./export";
 import { sanitizeFilename, settingsSchema, sortKeySchema } from "./validation";
@@ -57,7 +56,7 @@ function publicUser(u: User) {
 }
 
 /**
- * Mount every route (/api/turn, /api/research, /api/documents, /api/versions,
+ * Mount every route (/api/turn, /api/documents, /api/versions,
  * /api/settings, /api/diagnostics, the /api/stt WS placeholder, auth) onto `app`.
  */
 export function registerRoutes(app: Hono, deps: RouteDeps): void {
@@ -365,9 +364,8 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     return c.json({ ok: true });
   });
 
-  // -- LLM turn loop + research ------------------------------------------
+  // -- LLM turn loop -----------------------------------------------------
   app.post("/api/turn", (c) => handleTurn(c, deps));
-  app.post("/api/research", (c) => handleResearch(c, deps));
 
   // -- Client debug bridge -----------------------------------------------
   // Client-side debug events (e.g. the wake-word spotter under VITE_VOSK_DEBUG) POST
