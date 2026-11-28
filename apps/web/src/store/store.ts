@@ -59,7 +59,7 @@ const delay = (ms: number): Promise<void> =>
 
 /** One-shot scroll command forwarded to a panel; the nonce makes repeats fire. */
 export interface ScrollCommand {
-  target: "document" | "chat";
+  target: "document" | "chat" | "dialog";
   direction: "up" | "down";
   amount: "line" | "page" | "end";
   count: number;

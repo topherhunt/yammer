@@ -132,7 +132,8 @@ export const loadDocumentAction = z.object({
 
 // Moves `count` lines of text or pages (90% of a screen; fractions allowed), or `end`:
 // all the way up to the top or down to the bottom (the latest chat), ignoring count.
-// Scrolling a panel also shows it on a phone, where only one panel is visible.
+// Scrolling a panel also shows it on a phone, where only one panel is visible. An open
+// dialog takes an `active` scroll; naming a panel closes the dialog to scroll that panel.
 export const scrollAction = z.object({
   type: z.literal("scroll"),
   target: z.enum(["document", "chat", "active"]).default("active"),

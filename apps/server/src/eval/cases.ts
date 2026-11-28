@@ -661,6 +661,41 @@ const SCROLL_CASES: EvalCase[] = [
     transcript: "Do that again.",
     assert: ({ actions }) => ensureScrollsBy(actions, "chat", "chat", "down", "line", 5),
   },
+  // With a dialog open, a scroll targeting 'active' moves the dialog and one naming a
+  // panel closes the dialog to scroll that panel, so the target decides which.
+  {
+    name: "\"scroll down\" with the edit history open scrolls the active view, the history",
+    docText: WOODCHUCK_LEFTOVERS,
+    docName: "Woodchuck",
+    history: WOODCHUCK_LEFTOVERS_HISTORY,
+    openDialog: "history",
+    earlierChat: [{ role: "user", text: "Can you show me the edit history for the Woodchuck document?" }],
+    transcript: "Can you scroll down?",
+    assert: ({ actions }) => {
+      const scroll = pick(actions, "scroll");
+      ensure(
+        scroll.target === "active" && scroll.direction === "down",
+        `expected a scroll of the active view, down, got ${JSON.stringify(actions)}`,
+      );
+      ensureAbsent(actions, "close_dialog", "closing the history would scroll the document behind it instead");
+    },
+  },
+  {
+    name: "\"scroll the document down\" with the edit history open scrolls the document",
+    docText: WOODCHUCK_LEFTOVERS,
+    docName: "Woodchuck",
+    history: WOODCHUCK_LEFTOVERS_HISTORY,
+    openDialog: "history",
+    earlierChat: [{ role: "user", text: "Can you show me the edit history for the Woodchuck document?" }],
+    transcript: "Okay, now scroll the document down a bit.",
+    assert: ({ actions }) => {
+      const scroll = pick(actions, "scroll");
+      ensure(
+        scroll.target === "document" && scroll.direction === "down",
+        `expected a scroll of the document, down, got ${JSON.stringify(actions)}`,
+      );
+    },
+  },
 ];
 
 export const cases: EvalCase[] = [

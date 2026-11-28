@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent } from "@testing-library/react";
 import type { AppState } from "@yammer/shared";
 import { createVersion } from "@yammer/core";
@@ -36,6 +36,8 @@ const withDoc: Partial<AppState> = {
 
 const flush = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
+afterEach(() => vi.useRealTimers());
+
 describe("DialogHost history dialog", () => {
   it("lists versions newest-first and restores the clicked one", () => {
     const { container, store } = renderWithStore(<DialogHost />, {
@@ -53,6 +55,61 @@ describe("DialogHost history dialog", () => {
 
     expect(store.getState().app.activeDocument?.text).toBe("the cat sat");
     expect(store.getState().app.history).toHaveLength(3);
+  });
+
+  it("labels each version with its number, author and age, not its kind, and keeps the ages current", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-01-01T00:08:00.000Z"));
+    const { container } = renderWithStore(<DialogHost />, {
+      initial: { ...withDoc, openDialog: "history" },
+    });
+    const meta = () =>
+      Array.from(container.querySelectorAll(".qa-history-meta"), (el) => el.textContent);
+
+    expect(meta()).toEqual(["v1 · ai · 7 minutes ago", "v0 · user · 8 minutes ago"]);
+
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(meta()).toEqual(["v1 · ai · 8 minutes ago", "v0 · user · 9 minutes ago"]);
+  });
+});
+
+describe("DialogHost scrolling", () => {
+  // jsdom lays nothing out: give the dialog body a 400px view over 1000px of content.
+  function openHistory() {
+    const harness = renderWithStore(<DialogHost />, {
+      initial: { ...withDoc, openDialog: "history", activePanel: "document" },
+    });
+    const body = harness.container.querySelector<HTMLElement>(".qa-dialog-body")!;
+    const box = { top: 0 };
+    Object.defineProperties(body, {
+      clientHeight: { get: () => 400 },
+      scrollHeight: { get: () => 1000 },
+      scrollTop: { get: () => box.top, set: (v: number) => (box.top = v) },
+    });
+    const scrollDown = () =>
+      act(() =>
+        harness.store.getState().dispatch(
+          { type: "scroll", target: "active", direction: "down", amount: "page", count: 1 },
+          "ai",
+        ),
+      );
+    return { ...harness, body, scrollDown };
+  }
+
+  it("scrolls the open history by voice instead of the document behind it", () => {
+    const { body, scrollDown } = openHistory();
+    scrollDown();
+    expect(body.scrollTop).toBe(360); // 0.9 of the 400px view
+  });
+
+  it("shows a narrow, always-visible scroll bar beside a history longer than the dialog", () => {
+    const { container, body } = openHistory();
+    body.scrollTop = 300; // halfway down 600px of scroll
+    fireEvent.scroll(body);
+
+    const indicator = container.querySelector<HTMLElement>(".qa-scroll-indicator")!;
+    expect(indicator.classList).toContain("w-0.5");
+    expect(indicator.querySelector<HTMLElement>(".qa-scroll-thumb")!.style.top).toBe("50%");
   });
 });
 

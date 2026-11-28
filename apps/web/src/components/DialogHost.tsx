@@ -1,8 +1,11 @@
-import { useEffect, useRef } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { Action, SortKey, Theme } from "@yammer/shared";
 import { cx } from "../util/cx";
+import { formatAge } from "../util/age";
+import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
+import { ScrollIndicator } from "./ScrollIndicator";
 
 // Modal host for the four dialogs (menu / help / load / history). Fully
 // mouse+keyboard operable: Escape and backdrop-click close, every option is a
@@ -40,14 +43,19 @@ function DialogFrame({
   title,
   qa,
   onClose,
+  bodyRef,
   children,
 }: {
   title: string;
   qa: string;
   onClose: () => void;
+  bodyRef: RefObject<HTMLDivElement>;
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // The scrolling body for the scroll indicator, which needs it after mount.
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  useEffect(() => setBody(bodyRef.current), [bodyRef]);
 
   // Accessibility: on open, remember the trigger and move focus into the dialog;
   // trap Tab within it so keyboard/AT users cannot tab out to the (inert) page
@@ -107,7 +115,7 @@ function DialogFrame({
         tabIndex={-1}
         className={cx(
           qa,
-          "qa-dialog w-full max-w-md rounded-xl bg-white p-4 shadow-xl outline-none dark:bg-slate-800 dark:shadow-none",
+          "qa-dialog flex max-h-[80dvh] w-full max-w-md flex-col rounded-xl bg-white p-4 shadow-xl outline-none dark:bg-slate-800 dark:shadow-none",
         )}
         onClick={(e) => e.stopPropagation()}
       >
@@ -122,7 +130,14 @@ function DialogFrame({
             ✕
           </button>
         </div>
-        {children}
+        {/* The body reaches into the panel's right padding, so its bar sits in that
+            gutter, clear of the content. */}
+        <div className="relative -mr-3 flex min-h-0 flex-col">
+          <div ref={bodyRef} className="qa-dialog-body min-h-0 overflow-y-auto pr-3">
+            {children}
+          </div>
+          <ScrollIndicator scroller={body} narrow />
+        </div>
       </div>
     </div>
   );
@@ -138,8 +153,27 @@ export function DialogHost() {
   const history = useAppStore((s) => s.app.history);
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
+  const scrollCommand = useAppStore((s) => s.scrollCommand);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const close = () => api.getState().dispatch({ type: "close_dialog" });
+
+  // Voice scrolls of the open dialog's body. They run here, in the always-mounted host,
+  // so a dialog that mounts later never replays an older command.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !scrollCommand || scrollCommand.target !== "dialog") return;
+    // 20px is one line of the dialogs' text-sm.
+    body.scrollTop = scrollCommandTop(body, scrollCommand, 20);
+  }, [scrollCommand]);
+
+  // Re-render each minute while the history shows, so its ages ("7 minutes ago") stay true.
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (openDialog !== "history") return;
+    const id = setInterval(tick, 60_000);
+    return () => clearInterval(id);
+  }, [openDialog]);
 
   useEffect(() => {
     if (!openDialog) return;
@@ -156,7 +190,7 @@ export function DialogHost() {
 
   if (openDialog === "menu") {
     return (
-      <DialogFrame key="menu" title="Menu" qa="qa-dialog-menu" onClose={close}>
+      <DialogFrame key="menu" title="Menu" qa="qa-dialog-menu" onClose={close} bodyRef={bodyRef}>
         <div className="flex flex-col gap-1">
           {MENU_ITEMS.map((item) => (
             <button
@@ -175,7 +209,7 @@ export function DialogHost() {
 
   if (openDialog === "help") {
     return (
-      <DialogFrame key="help" title="Help" qa="qa-dialog-help" onClose={close}>
+      <DialogFrame key="help" title="Help" qa="qa-dialog-help" onClose={close} bodyRef={bodyRef}>
         <div className="qa-help-body space-y-2 text-sm text-gray-600 dark:text-slate-300">
           <p>Speak naturally to write, edit, navigate, or research. What you say is interpreted as a command -- dictation is just one kind.</p>
           <p>Say an explicit phrase like "stop listening" to pause; say "Yammer, wake up" to resume. Every control here also works with mouse and keyboard.</p>
@@ -188,7 +222,7 @@ export function DialogHost() {
     const updateSettings = (patch: Partial<typeof settings>) =>
       api.getState().updateSettings(patch);
     return (
-      <DialogFrame key="settings" title="Settings" qa="qa-dialog-settings" onClose={close}>
+      <DialogFrame key="settings" title="Settings" qa="qa-dialog-settings" onClose={close} bodyRef={bodyRef}>
         <div className="qa-settings-body flex flex-col gap-4 text-sm">
           <fieldset className="qa-settings-theme flex flex-col gap-2">
             <legend className="font-medium text-gray-700 dark:text-slate-200">Theme</legend>
@@ -265,7 +299,7 @@ export function DialogHost() {
 
   if (openDialog === "load") {
     return (
-      <DialogFrame key="load" title="Load document" qa="qa-dialog-load" onClose={close}>
+      <DialogFrame key="load" title="Load document" qa="qa-dialog-load" onClose={close} bodyRef={bodyRef}>
         <div className="qa-load-sorts mb-3 flex gap-1">
           {SORTS.map((s) => (
             <button
@@ -284,7 +318,7 @@ export function DialogHost() {
             </button>
           ))}
         </div>
-        <ul className="qa-load-list flex max-h-72 flex-col gap-1 overflow-y-auto">
+        <ul className="qa-load-list flex flex-col gap-1">
           {documents.length === 0 ? (
             <li className="qa-load-empty px-3 py-2 text-sm text-gray-400">No documents yet.</li>
           ) : (
@@ -309,22 +343,23 @@ export function DialogHost() {
 
   // history
   const newestFirst = [...history].reverse();
+  const now = new Date();
   return (
-    <DialogFrame key="history" title="Edit history" qa="qa-dialog-history" onClose={close}>
-      <ul className="qa-history-list flex max-h-72 flex-col gap-1 overflow-y-auto">
+    <DialogFrame key="history" title="Edit history" qa="qa-dialog-history" onClose={close} bodyRef={bodyRef}>
+      <ul className="qa-history-list flex flex-col gap-0.5">
         {newestFirst.length === 0 ? (
           <li className="qa-history-empty px-3 py-2 text-sm text-gray-400">No history yet.</li>
         ) : (
           newestFirst.map((v) => (
             <li
               key={v.id}
-              className="qa-history-item flex items-center justify-between gap-2 rounded px-3 py-2 text-sm"
+              className="qa-history-item flex items-center justify-between gap-2 rounded px-3 py-1 text-sm"
               data-version-id={v.id}
             >
               <span className="min-w-0">
                 <span className="qa-history-summary text-gray-700 dark:text-slate-200">{v.summary}</span>
-                <span className="ml-2 text-xs text-gray-400">
-                  v{v.seq} · {v.author} · {v.kind}
+                <span className="qa-history-meta ml-2 text-xs text-gray-400">
+                  v{v.seq} · {v.author} · {formatAge(v.createdAt, now)}
                 </span>
               </span>
               <button

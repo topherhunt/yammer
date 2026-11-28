@@ -539,14 +539,19 @@ export function applyAction(
     }
 
     case "scroll": {
-      const target: "document" | "chat" =
-        action.target === "active"
-          ? state.activePanel === "chat"
-            ? "chat"
-            : "document"
-          : action.target;
+      // An open dialog covers both panels: it takes a plain scroll, and a scroll that
+      // names a panel closes it to show that panel.
+      const target: "document" | "chat" | "dialog" =
+        action.target !== "active"
+          ? action.target
+          : state.openDialog
+            ? "dialog"
+            : state.activePanel === "chat"
+              ? "chat"
+              : "document";
       return {
-        state: { ...state, activePanel: target },
+        state:
+          target === "dialog" ? state : { ...state, activePanel: target, openDialog: null },
         effects: [
           {
             type: "scroll_to",

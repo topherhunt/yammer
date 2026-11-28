@@ -397,6 +397,32 @@ describe("scroll", () => {
       { type: "scroll_to", target: "chat", direction: "down", amount: "end", count: 1 },
     ]);
   });
+
+  it("scrolls an open dialog, not the panel behind it, when no panel is named", () => {
+    const { state, effects } = applyAction(
+      docState("x", { activePanel: "document", openDialog: "history" }),
+      { type: "scroll", target: "active", direction: "down", amount: "page", count: 1 },
+      makeCtx("ai"),
+    );
+    expect(state.openDialog).toBe("history");
+    expect(state.activePanel).toBe("document");
+    expect(effects).toEqual([
+      { type: "scroll_to", target: "dialog", direction: "down", amount: "page", count: 1 },
+    ]);
+  });
+
+  it("closes an open dialog to scroll the panel a command names", () => {
+    const { state, effects } = applyAction(
+      docState("x", { activePanel: "document", openDialog: "history" }),
+      { type: "scroll", target: "chat", direction: "up", amount: "line", count: 2 },
+      makeCtx("ai"),
+    );
+    expect(state.openDialog).toBeNull();
+    expect(state.activePanel).toBe("chat");
+    expect(effects).toEqual([
+      { type: "scroll_to", target: "chat", direction: "up", amount: "line", count: 2 },
+    ]);
+  });
 });
 
 describe("showing the document when its text changes", () => {

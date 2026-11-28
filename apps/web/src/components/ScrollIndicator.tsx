@@ -1,11 +1,19 @@
 import { useEffect, useState } from "react";
+import { cx } from "../util/cx";
 import { scrollThumb } from "../util/scroll";
 
-// A thin bar at a scrolling panel's right edge that always shows how far down the view
-// sits and how much lies above and below. Phones only flash their own bar mid-scroll,
-// and a voice user rarely scrolls by hand. Display-only: the panel still scrolls
-// natively. Render it inside a `relative` box the same size as the scroller.
-export function ScrollIndicator({ scroller }: { scroller: HTMLElement | null }) {
+// A thin bar at a scroller's right edge that always shows how far down the view sits
+// and how much lies above and below. Every scrolling area gets one: phones only flash
+// their own bar mid-scroll, and a voice user rarely scrolls by hand. Display-only: the
+// area still scrolls natively. Render it inside a `relative` box the same size as the
+// scroller; `narrow` halves its width for a dialog.
+export function ScrollIndicator({
+  scroller,
+  narrow = false,
+}: {
+  scroller: HTMLElement | null;
+  narrow?: boolean;
+}) {
   const [thumb, setThumb] = useState<ReturnType<typeof scrollThumb>>(null);
 
   useEffect(() => {
@@ -38,7 +46,10 @@ export function ScrollIndicator({ scroller }: { scroller: HTMLElement | null }) 
   return (
     <div
       aria-hidden="true"
-      className="qa-scroll-indicator pointer-events-none absolute bottom-1 right-0.5 top-1 w-1 rounded-full bg-gray-400/15 dark:bg-slate-400/10"
+      className={cx(
+        "qa-scroll-indicator pointer-events-none absolute bottom-1 right-0.5 top-1 rounded-full bg-gray-400/15 dark:bg-slate-400/10",
+        narrow ? "w-0.5" : "w-1",
+      )}
     >
       <div
         className="qa-scroll-thumb absolute w-full rounded-full bg-gray-400/70 dark:bg-slate-400/60"

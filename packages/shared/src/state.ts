@@ -212,7 +212,7 @@ export type Effect =
   | { type: "continue_turn"; reason: "read_version" | "continue" }
   | {
       type: "scroll_to";
-      target: "document" | "chat";
+      target: "document" | "chat" | "dialog";
       direction: "up" | "down";
       amount: "line" | "page" | "end";
       count: number;
