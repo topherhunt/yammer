@@ -7,7 +7,7 @@
 // The only write is the turn log row (turn-log.ts), for successes and failures alike.
 
 import type { Context } from "hono";
-import type { LlmRequest, LookupTools, Usage } from "@yammer/shared";
+import type { Clock, LlmRequest, LookupTools, Usage } from "@yammer/shared";
 import type { RouteDeps } from "./routes";
 import { requireUser } from "../auth/session";
 import { buildSystemPrompt, renderUserMessage } from "./prompt";
@@ -19,11 +19,12 @@ import type { LookupCall } from "../db/schema";
 import { LOOKUP_TOOLS, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
 import { type PendingTurnLog, prepareTurnLog, writeTurnLog } from "./turn-log";
 
-/** The turn's lookups, each run appended to `calls` for the turn log. `onRun` fires
- * before each one runs. */
+/** The turn's lookups, dated by the user's `clock`, each run appended to `calls` for
+ * the turn log. `onRun` fires before each one runs. */
 function recordingLookups(
   repos: Repos,
   userId: string,
+  clock: Clock,
   calls: LookupCall[],
   onRun: (name: string) => void,
 ): LookupTools {
@@ -32,7 +33,7 @@ function recordingLookups(
     maxCalls: MAX_LOOKUPS,
     async run(name, input) {
       onRun(name);
-      const result = await runLookup(repos, userId, name, input);
+      const result = await runLookup(repos, userId, name, input, clock);
       calls.push({ name, input, result });
       return result;
     },
@@ -94,7 +95,7 @@ export async function handleTurn(
     (c.req.header("accept") ?? "").includes("text/event-stream") &&
     typeof deps.llm.completeStreaming === "function"
   ) {
-    return streamTurn(deps, user, llmReq, log, lookups, sttSeconds, debug);
+    return streamTurn(deps, user, context.clock, llmReq, log, lookups, sttSeconds, debug);
   }
 
   // Relay the turn to the model. A provider failure is surfaced (never swallowed)
@@ -104,7 +105,7 @@ export async function handleTurn(
   try {
     llmResult = await deps.llm.complete({
       ...llmReq,
-      lookups: recordingLookups(deps.repos, user.id, lookups, () => {}),
+      lookups: recordingLookups(deps.repos, user.id, context.clock, lookups, () => {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -150,6 +151,7 @@ export async function handleTurn(
 function streamTurn(
   deps: RouteDeps,
   user: { id: string },
+  clock: Clock,
   llmReq: LlmRequest,
   log: PendingTurnLog,
   lookups: LookupCall[],
@@ -170,7 +172,7 @@ function streamTurn(
           let emittedActions = 0;
           const streamReq: LlmRequest = {
             ...llmReq,
-            lookups: recordingLookups(deps.repos, user.id, lookups, (name) =>
+            lookups: recordingLookups(deps.repos, user.id, clock, lookups, (name) =>
               send({ type: "status", text: lookupStatus(name) }),
             ),
           };

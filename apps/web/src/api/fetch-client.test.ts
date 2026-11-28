@@ -44,6 +44,7 @@ afterEach(() => {
 });
 
 const emptyContext: SituationalContext = {
+  clock: { now: "2026-07-21T00:00:00.000Z", timeZone: "UTC" },
   document: null,
   visible: null,
   openDialog: null,

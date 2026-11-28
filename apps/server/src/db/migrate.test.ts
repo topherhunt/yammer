@@ -16,7 +16,7 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    const names = ["0000_init.sql", "0001_turn_lookups.sql"];
+    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql"];
     expect(all.map((m) => m.name)).toEqual(names);
 
     expect(applyMigrations(sqlite, all)).toEqual(names);
@@ -43,6 +43,22 @@ describe("applyMigrations", () => {
     );
     applyMigrations(sqlite, [init!, lookups!]);
     expect(sqlite.prepare(`SELECT "lookups" FROM "turns"`).get()).toEqual({ lookups: "[]" });
+  });
+
+  it("gives turns logged before 0002 a UTC clock at the moment they were logged, keeping the rest of their context", () => {
+    const sqlite = openSqlite(":memory:");
+    const [init, lookups, clock] = readMigrations();
+    applyMigrations(sqlite, [init!, lookups!]);
+    sqlite.exec(`INSERT INTO "users" ("id", "google_sub", "email", "name", "created_at", "settings") VALUES ('u', 'g', 'e', 'n', 'c', '{}')`);
+    sqlite.exec(
+      `INSERT INTO "turns" ("id", "user_id", "session_id", "created_at", "transcript", "context", "chat_keep", "chat_added", "system_prompt_hash", "envelope_schema_hash", "user_message_hash", "llm_model") VALUES ('t', 'u', 's', '2026-07-20T14:00:00.000Z', 'hi', '{"listening":"listening"}', 0, '[]', 'h', 'h', 'h', 'm')`,
+    );
+    applyMigrations(sqlite, [init!, lookups!, clock!]);
+    const { context } = sqlite.prepare(`SELECT "context" FROM "turns"`).get() as { context: string };
+    expect(JSON.parse(context)).toEqual({
+      listening: "listening",
+      clock: { now: "2026-07-20T14:00:00.000Z", timeZone: "UTC" },
+    });
   });
 
   it("applies only the migrations added since the last run", () => {

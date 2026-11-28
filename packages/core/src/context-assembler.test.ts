@@ -8,11 +8,14 @@ import {
 import { applyAction } from "./reducer";
 import { docState, makeCtx } from "./test-helpers";
 
-// Local time, so the calendar-date ages hold in any time zone.
-const NOW = new Date(2026, 10, 27, 12);
-const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+const NOW = { now: "2026-11-27T12:00:00.000Z", timeZone: "UTC" };
+const ago = (minutes: number) => new Date(Date.parse(NOW.now) - minutes * 60_000).toISOString();
 
 describe("assembleContext", () => {
+  it("carries the user's clock so the model knows when now is", () => {
+    expect(assembleContext(docState("x"), NOW).clock).toEqual(NOW);
+  });
+
   it("numbers the document lines for reliable addressing", () => {
     const ctx = assembleContext(docState("first\nsecond"), NOW);
     expect(ctx.document?.name).toBe("My Document");
@@ -33,7 +36,7 @@ describe("assembleContext", () => {
     const state = docState("x", {
       openDialog: "load",
       documents: [
-        { id: "d1", name: "Letter", createdAt: new Date(2026, 10, 9).toISOString(), updatedAt: ago(3 * 24 * 60) },
+        { id: "d1", name: "Letter", createdAt: "2026-11-09T15:00:00.000Z", updatedAt: ago(3 * 24 * 60) },
       ],
     });
     const ctx = assembleContext(state, NOW);

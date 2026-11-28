@@ -258,6 +258,7 @@ function newTurn(overrides: Partial<NewTurn> & { id: string; sessionId: string }
     sttMeta: null,
     lookups: [],
     context: {
+      clock: { now: "2026-01-01T00:00:00.000Z", timeZone: "UTC" },
       document: null,
       visible: null,
       openDialog: null,

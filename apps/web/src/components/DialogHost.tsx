@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { Action, SortKey, Theme } from "@yammer/shared";
 import { formatAge } from "@yammer/core";
+import { userClock } from "../util/clock";
 import { cx } from "../util/cx";
 import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
@@ -187,7 +188,7 @@ export function DialogHost() {
 
   if (!openDialog) return null;
   const dispatch = (action: Action) => api.getState().dispatch(action);
-  const now = new Date();
+  const clock = userClock();
 
   if (openDialog === "menu") {
     return (
@@ -333,7 +334,7 @@ export function DialogHost() {
                 >
                   <span className="qa-load-item-name font-medium">{d.name}</span>
                   <span className="qa-load-item-age ml-2 text-xs text-gray-400">
-                    updated {formatAge(d.updatedAt, now)}
+                    updated {formatAge(d.updatedAt, clock)}
                   </span>
                 </button>
               </li>
@@ -361,7 +362,7 @@ export function DialogHost() {
               <span className="min-w-0">
                 <span className="qa-history-summary text-gray-700 dark:text-slate-200">{v.summary}</span>
                 <span className="qa-history-meta ml-2 text-xs text-gray-400">
-                  v{v.seq} · {v.author} · {formatAge(v.createdAt, now)}
+                  v{v.seq} · {v.author} · {formatAge(v.createdAt, clock)}
                 </span>
               </span>
               <button

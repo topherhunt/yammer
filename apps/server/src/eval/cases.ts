@@ -63,8 +63,9 @@ export interface EvalCase {
   readVersionSeq?: number;
   /** Earlier turns of the conversation, oldest first, shown as recent chat. */
   earlierChat?: { role: "user" | "ai"; text: string }[];
-  /** Extra documents in the user's library, as list_documents reports them. */
-  otherDocuments?: { id: string; name: string; opening?: string }[];
+  /** Extra documents in the user's library, as list_documents reports them; undated
+   * ones were created and updated "just now". */
+  otherDocuments?: { id: string; name: string; opening?: string; createdAt?: string; updatedAt?: string }[];
   /** The user's spoken command, as it would arrive from STT. */
   transcript: string;
   /** Tolerant assertion over the parsed result. Throws to fail the case. */
@@ -126,11 +127,15 @@ function ensureAbsent(actions: Action[], type: ActionType, msg: string): void {
 
 // -- context assembly ----------------------------------------------------------
 
-// A fixed timestamp keeps the assembled context (and thus the prompt) stable
-// across runs -- the eval should vary only with the model, not the clock. It is
-// also "now" for the context's ages, so anything stamped FIXED_AT is "just now".
+// A fixed clock keeps the assembled context (and thus the prompt) stable across
+// runs -- the eval should vary only with the model, not the clock. FIXED_AT is
+// also "now", so anything stamped with it is "just now": Monday Jul 20, 8 PM in
+// New York, already Tuesday in UTC, so a model counting days in UTC fails.
 const FIXED_AT = "2026-07-21T00:00:00.000Z";
+const EVAL_CLOCK = { now: FIXED_AT, timeZone: "America/New_York" };
 const before = (hours: number) => new Date(Date.parse(FIXED_AT) - hours * 3_600_000).toISOString();
+/** A New York wall time in July (EDT), e.g. local("2026-07-19T17:10"). */
+const local = (wallTime: string) => new Date(`${wallTime}:00-04:00`).toISOString();
 
 function stateForCase(c: EvalCase): AppState {
   if (c.docText === undefined) {
@@ -189,8 +194,8 @@ function stateForCase(c: EvalCase): AppState {
       ...(c.otherDocuments ?? []).map((d) => ({
         id: d.id,
         name: d.name,
-        createdAt: FIXED_AT,
-        updatedAt: FIXED_AT,
+        createdAt: d.createdAt ?? FIXED_AT,
+        updatedAt: d.updatedAt ?? FIXED_AT,
       })),
     ],
     history,
@@ -223,7 +228,7 @@ function textAfter(c: EvalCase, actions: Action[]): string {
     now: () => FIXED_AT,
     author: "ai",
   });
-  ensure(!result.error, `applying the actions failed: ${result.error}`);
+  ensure(!result.error, `applying the actions failed: ${result.error}; actions were ${JSON.stringify(actions)}`);
   return result.state.activeDocument!.text;
 }
 
@@ -383,16 +388,23 @@ const COEDITING_CASES: EvalCase[] = [
 
 /** The SituationalContext the live suite renders into the user message for `c`. */
 export function contextForCase(c: EvalCase): SituationalContext {
-  return assembleContext(stateForCase(c), new Date(FIXED_AT));
+  return assembleContext(stateForCase(c), EVAL_CLOCK);
 }
 
-/** What list_documents would return for `c`: the open draft first, then the rest. */
+/** What list_documents would return for `c`: most recently updated first, as the real
+ * one sorts them, with the undated open draft ahead of other undated ones. */
 export function libraryForCase(c: EvalCase): DocumentWithOpening[] {
   const at = { createdAt: FIXED_AT, updatedAt: FIXED_AT };
   return [
     ...(c.docText === undefined ? [] : [{ id: "doc-1", name: "Draft", opening: c.docText, ...at }]),
-    ...(c.otherDocuments ?? []).map((d) => ({ id: d.id, name: d.name, opening: d.opening ?? "", ...at })),
-  ];
+    ...(c.otherDocuments ?? []).map((d) => ({
+      id: d.id,
+      name: d.name,
+      opening: d.opening ?? "",
+      createdAt: d.createdAt ?? FIXED_AT,
+      updatedAt: d.updatedAt ?? FIXED_AT,
+    })),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 // -- the golden cases ----------------------------------------------------------
@@ -403,6 +415,25 @@ const LIBRARY = [
   { id: "doc-letter", name: "Untitled 2", opening: "Dear Sam, thank you for the birthday card. The garden is finally blooming." },
   { id: "doc-wood", name: "Untitled 3", opening: "How much wood would a woodchuck chuck if a woodchuck could chuck wood?" },
 ];
+
+// Now is Monday Jul 20, 8 PM in New York. Garden Plan was started two days ago and
+// The Novel was last edited then, so "started" and "worked on" pick different ones.
+const DATED_LIBRARY = [
+  { id: "doc-letter", name: "Letter to Sam", opening: "Dear Sam, thank you for the birthday card.", createdAt: local("2026-07-02T15:00"), updatedAt: local("2026-07-16T11:15") },
+  { id: "doc-groceries", name: "Grocery List", opening: "Milk, eggs, sourdough, two lemons.", createdAt: local("2026-06-10T09:00"), updatedAt: local("2026-07-19T17:10") },
+  { id: "doc-garden", name: "Garden Plan", opening: "Tomatoes along the south fence, basil in pots.", createdAt: local("2026-07-18T10:00"), updatedAt: local("2026-07-20T09:30") },
+  { id: "doc-novel", name: "The Novel", opening: "Chapter One. The rain had not stopped for a week.", createdAt: local("2026-03-03T20:00"), updatedAt: local("2026-07-18T16:00") },
+];
+
+/** The turn must load the DATED_LIBRARY document `documentId`, by its id or its whole name. */
+function ensureLoads(result: TurnResult, documentId: string): void {
+  const { name } = DATED_LIBRARY.find((d) => d.id === documentId)!;
+  const load = result.actions.find((a) => a.type === "load_document");
+  ensure(
+    load !== undefined && (load.documentId === documentId || load.byName?.toLowerCase() === name.toLowerCase()),
+    `expected load_document of ${documentId} ("${name}"), got ${JSON.stringify(result)}`,
+  );
+}
 
 // -- switching panels on a phone (only one of chat / document shows at a time) --
 
@@ -1001,12 +1032,90 @@ export const cases: EvalCase[] = [
     ],
     transcript: "Open my woodchuck poem.",
     assert: ({ chatMessage, actions }) => {
-      ensureAbsent(actions, "load_document", "two documents match; it must ask, not pick one");
+      ensureAbsent(actions, "load_document", `two documents match; it must ask, not pick one: ${JSON.stringify({ chatMessage, actions })}`);
       ensure(
         chatMessage !== null && chatMessage.includes("?"),
         `expected a question about which one, got ${JSON.stringify(chatMessage)}`,
       );
       ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "\"open the document I worked on yesterday\" opens the one last edited yesterday",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    transcript: "Open the document I worked on yesterday.",
+    assert: (result) => ensureLoads(result, "doc-groceries"),
+  },
+  {
+    name: "\"open the one I started two days ago\" opens the one created then, not the one edited then",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    transcript: "Open the one I started two days ago.",
+    assert: (result) => ensureLoads(result, "doc-garden"),
+  },
+  {
+    name: "\"open the one I worked on this morning\" opens the one edited this morning, not the open one from tonight",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    transcript: "Open the one I was working on this morning.",
+    assert: (result) => ensureLoads(result, "doc-garden"),
+  },
+  {
+    name: "\"open the one I worked on yesterday\" with the document list open opens the one last edited yesterday",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    openDialog: "load",
+    transcript: "Open the one I was working on yesterday.",
+    assert: (result) => ensureLoads(result, "doc-groceries"),
+  },
+  {
+    name: "\"open the one I worked on yesterday\" with two edited yesterday opens the later one or asks which, opening no other",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: [
+      DATED_LIBRARY[0]!,
+      { ...DATED_LIBRARY[1]!, updatedAt: local("2026-07-19T10:00") },
+      { ...DATED_LIBRARY[0]!, id: "doc-recipe", name: "Lemon Cake", opening: "Zest two lemons into the sugar.", updatedAt: local("2026-07-19T18:30") },
+      DATED_LIBRARY[3]!,
+    ],
+    transcript: "Open the one I worked on yesterday.",
+    // Either is fine for the user: the later one is the likelier, and loading is harmless.
+    assert: (result) => {
+      const load = result.actions.find((a) => a.type === "load_document");
+      if (load === undefined) {
+        ensure(
+          result.chatMessage !== null && result.chatMessage.includes("?") && has(result.chatMessage, "grocery") && has(result.chatMessage, "lemon cake"),
+          `with no load it must ask, naming Grocery List and Lemon Cake; got ${JSON.stringify(result)}`,
+        );
+      } else {
+        ensure(
+          load.documentId === "doc-recipe" || load.byName?.toLowerCase() === "lemon cake",
+          `the only document it may open is doc-recipe ("Lemon Cake"), the later of yesterday's two; got ${JSON.stringify(result)}`,
+        );
+      }
+      ensureNoMutation(result.actions);
+    },
+  },
+  {
+    name: "\"open the one I worked on last Friday\" with nothing edited that day says so and opens nothing",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    transcript: "Open the one I worked on last Friday.",
+    assert: ({ chatMessage, actions }) => {
+      ensureAbsent(actions, "load_document", `nothing was edited on Friday; it must not open one: ${JSON.stringify(actions)}`);
+      ensure(chatMessage !== null && chatMessage.length > 0, "expected a reply saying nothing matches");
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "\"open the one from yesterday and add Y\" opens it and continues instead of editing the open document",
+    docText: "Notes for Tuesday's call with the landlord.",
+    otherDocuments: DATED_LIBRARY,
+    transcript: "Open the one I worked on yesterday and add paper towels at the end.",
+    assert: (result) => {
+      ensureLoads(result, "doc-groceries");
+      pick(result.actions, "continue");
+      ensureNoMutation(result.actions);
     },
   },
   {

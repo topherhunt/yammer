@@ -1,6 +1,7 @@
 import type {
   AppState,
   ChatEntry,
+  Clock,
   CompactContext,
   SituationalContext,
   Version,
@@ -49,8 +50,6 @@ function chatText(entry: ChatEntry): { role: string; text: string } {
 // ("the version before I edited this paragraph") and to reference it by seq.
 const MAX_HISTORY_LINES = 100;
 
-// No ages here: rebuildContext re-derives this from the stored versions, and a
-// rebuild cannot reproduce the client's clock. The open dialog carries them instead.
 export function summarizeHistory(history: Version[]): string {
   if (history.length === 0) return "No edits yet.";
   const shown = history.slice(-MAX_HISTORY_LINES);
@@ -66,21 +65,21 @@ export function summarizeHistory(history: Version[]): string {
 }
 
 // The ages read as the dialog shows them, so "the one from three days ago" matches.
-function dialogContents(state: AppState, now: Date): string {
+function dialogContents(state: AppState, clock: Clock): string {
   switch (state.openDialog) {
     case "load":
       return state.documents.length
         ? state.documents
             .map(
               (d) =>
-                `- ${d.name} (created ${formatAge(d.createdAt, now)}, updated ${formatAge(d.updatedAt, now)})`,
+                `- ${d.name} (created ${formatAge(d.createdAt, clock)}, updated ${formatAge(d.updatedAt, clock)})`,
             )
             .join("\n")
         : "No documents yet.";
     case "history":
       return state.history.length
         ? state.history
-            .map((v) => `- v${v.seq} (${v.author}, ${formatAge(v.createdAt, now)}): ${v.summary}`)
+            .map((v) => `- v${v.seq} (${v.author}, ${formatAge(v.createdAt, clock)}): ${v.summary}`)
             .join("\n")
         : "No history yet.";
     case "menu":
@@ -107,10 +106,11 @@ function cursorContext(
   return { line, before, after };
 }
 
-/** `now` dates the open dialog's ages; pass the client's clock. */
-export function assembleContext(state: AppState, now: Date): SituationalContext {
+/** `clock` is the user's: it dates the open dialog's ages and tells the model when now is. */
+export function assembleContext(state: AppState, clock: Clock): SituationalContext {
   const doc = state.activeDocument;
   return {
+    clock,
     document: doc
       ? {
           name: doc.name,
@@ -126,7 +126,7 @@ export function assembleContext(state: AppState, now: Date): SituationalContext 
         }
       : null,
     openDialog: state.openDialog
-      ? { kind: state.openDialog, contents: dialogContents(state, now) }
+      ? { kind: state.openDialog, contents: dialogContents(state, clock) }
       : null,
     activePanel: state.activePanel,
     listening: state.listening,

@@ -114,7 +114,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
           run: async (name) => {
             lookupsCalled.push(name);
             if (name !== "list_documents") throw new Error(`Unknown lookup tool ${name}`);
-            return renderDocumentList(libraryForCase(c));
+            return renderDocumentList(libraryForCase(c), context.clock);
           },
         },
         system,
@@ -142,7 +142,7 @@ suite("live LLM turn eval on the golden instruction cases", () => {
       });
       if (!parsed.ok) {
         throw new Error(
-          `model returned an unparseable turn envelope for "${c.name}": ${parsed.error}`,
+          `model returned an unparseable turn envelope for "${c.name}": ${parsed.error}; actions were ${JSON.stringify(result.actions)}`,
         );
       }
 

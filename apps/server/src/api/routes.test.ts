@@ -7,7 +7,7 @@ import type {
   Version,
 } from "@yammer/shared";
 import { initialState } from "@yammer/shared";
-import { assembleContext, createVersion } from "@yammer/core";
+import { assembleContext, createVersion, formatStamp } from "@yammer/core";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../app";
 import { documents, versions } from "../db/schema";
@@ -48,7 +48,12 @@ function contextForDoc(doc: {
   currentVersionId: string;
   currentSeq: number;
 }): SituationalContext {
-  return assembleContext(stateForDoc(doc), new Date());
+  return assembleContext(stateForDoc(doc), clock());
+}
+
+/** The client's clock as a turn sends it. */
+function clock(timeZone = "America/New_York") {
+  return { now: new Date().toISOString(), timeZone };
 }
 
 /** A minimal edit Version appended by the client after applying the reducer. */
@@ -79,7 +84,7 @@ function turnBody(
 ): string {
   return JSON.stringify({
     transcript: "hello",
-    context: doc ? contextForDoc(doc) : assembleContext(initialState(), new Date()),
+    context: doc ? contextForDoc(doc) : assembleContext(initialState(), clock()),
     turnId: "t1",
     sessionId: SESSION,
     prevTurnId: null,
@@ -467,6 +472,41 @@ describe("POST /api/turn (thin relay)", () => {
     expect(turn.lookups[0]!.result).not.toContain("Not yours");
   });
 
+  it("dates list_documents in the time zone of the clock the turn was sent with", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    await repos.documents.create(user.id, { name: "Chucks" });
+    const [listed] = await repos.documents.listWithOpenings(user.id, 10);
+    const llm = new FakeLlm([llmResult([])]);
+    llm.lookupsToRun = [{ name: "list_documents", input: {} }];
+    const app = buildApp({ repos, llm, search: new FakeSearch() });
+    // UTC+14, so its wall time differs from the server's and from UTC by hours.
+    const kiritimati = clock("Pacific/Kiritimati");
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { context: assembleContext(initialState(), kiritimati) }),
+    });
+    expect(res.status).toBe(200);
+    const result = (await repos.turns.get(user.id, "t1"))!.lookups[0]!.result;
+    expect(result).toContain(`created ${formatStamp(listed!.createdAt, kiritimati)} (today)`);
+  });
+
+  it("rejects a context whose clock has an unknown time zone with 400", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm([]), search: new FakeSearch() });
+
+    const res = await app.request("/api/turn", {
+      method: "POST",
+      headers: jsonHeaders(user.id),
+      body: turnBody(null, { context: assembleContext(initialState(), clock("Mars/Olympus_Mons")) }),
+    });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("not an IANA time zone");
+  });
+
   it("streams a status event before a lookup runs, and logs the lookup when the turn then fails", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
@@ -553,7 +593,7 @@ describe("POST /api/turn (thin relay)", () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
-    const base = assembleContext(initialState(), new Date());
+    const base = assembleContext(initialState(), clock());
     const first = [{ role: "user", text: "hi" }];
     const second = [...first, { role: "assistant", text: "hello" }, { role: "user", text: "how are you" }];
 
@@ -579,7 +619,7 @@ describe("POST /api/turn (thin relay)", () => {
     const user = await seedUser(repos);
     const app = buildApp({ repos, llm: new FakeLlm([llmResult([]), llmResult([])]), search: new FakeSearch() });
     const chat = [{ role: "user", text: "hi" }, { role: "user", text: "again" }];
-    const context = { ...assembleContext(initialState(), new Date()), recentChat: chat };
+    const context = { ...assembleContext(initialState(), clock()), recentChat: chat };
 
     await app.request("/api/turn", {
       method: "POST",
@@ -1357,7 +1397,7 @@ describe("export + diagnostics", () => {
     const chat1 = [{ role: "user", text: "write hello world" }];
     const chat2 = [...chat1, { role: "assistant", text: "Done." }, { role: "user", text: "and more" }];
     const ctx = (chat: { role: string; text: string }[]) => ({
-      ...assembleContext(initialState({ activeDocument: head, history, cursor: 5 }), new Date()),
+      ...assembleContext(initialState({ activeDocument: head, history, cursor: 5 }), clock()),
       recentChat: chat,
     });
     const llm = new FakeLlm([

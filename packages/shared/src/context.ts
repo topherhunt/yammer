@@ -5,7 +5,15 @@ import type { DialogKind, ListeningState, Panel } from "./state";
 // and sends to the LLM each turn. Kept as data (not prose) so it is trivially
 // unit-testable; the server renders it into the user message.
 
+/** The user's clock when the turn was sent: the instant, and the IANA time zone
+ * that "today", "yesterday" and "this morning" are counted in. */
+export interface Clock {
+  now: string;
+  timeZone: string;
+}
+
 export interface SituationalContext {
+  clock: Clock;
   document: {
     name: string;
     lineCount: number;
@@ -44,6 +52,15 @@ export type CompactContext = Omit<
   openedVersionSeq: number | null;
 };
 
+function isTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Zod schema mirroring SituationalContext, kept in lockstep with the interface
  * above. The server validates the client-supplied `context` on POST /api/turn with
@@ -51,6 +68,10 @@ export type CompactContext = Omit<
  * than a 500 when the prompt renderer dereferences `recentChat.length`.
  */
 export const situationalContextSchema = z.object({
+  clock: z.object({
+    now: z.string().datetime(),
+    timeZone: z.string().refine(isTimeZone, { message: "not an IANA time zone" }),
+  }),
   document: z
     .object({
       name: z.string(),

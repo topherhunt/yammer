@@ -29,6 +29,7 @@ import type { Ctx, ReduceResult } from "@yammer/core";
 import type { ApiClient, PersistUndo } from "../api/client";
 import { copyToClipboard, downloadFile, playSfx } from "./browser-effects";
 import { reportClientDebug } from "../util/debug";
+import { userClock } from "../util/clock";
 
 // The Zustand store is the edge: it holds AppState, drives the pure reducer with
 // validated actions, and carries out the Effect[] the reducer returns (persist,
@@ -856,7 +857,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
           batchIds.size
             ? { ...app, chat: app.chat.filter((e) => !batchIds.has(e.id)) }
             : app,
-          new Date(),
+          userClock(),
         );
         const documentId = app.activeDocument ? app.activeDocument.id : null;
         const documentVersionId = app.activeDocument ? app.activeDocument.currentVersionId : null;

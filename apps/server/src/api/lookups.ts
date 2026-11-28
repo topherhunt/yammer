@@ -2,7 +2,8 @@
 // They run here on the server, inside /api/turn, and only READ the user's data:
 // anything that changes state stays an Action applied by the client's reducer.
 
-import type { LookupTool } from "@yammer/shared";
+import { formatDayAge, formatNow, formatStamp } from "@yammer/core";
+import type { Clock, LookupTool } from "@yammer/shared";
 import type { Repos } from "../db/repos";
 
 /** Lookups one turn may make before the model must return its actions. */
@@ -14,7 +15,7 @@ export const LOOKUP_TOOLS: LookupTool[] = [
   {
     name: "list_documents",
     description:
-      "List all of the user's documents, most recently updated first: each one's id, name, created and updated dates, and the opening of its text. Call it whenever you need a document that is not the open one and you don't know its exact name, e.g. \"open the one about woodchucks\". Then open it with load_document { documentId }. When the user asks to see or browse their documents, open the load dialog instead.",
+      "List all of the user's documents, most recently updated first: each one's id, name, when it was created and last updated (the user's local time), and the opening of its text. Call it whenever you need a document that is not the open one and you don't know its exact name, e.g. \"open the one about woodchucks\" or \"the one I worked on yesterday\". Then open it with load_document { documentId }. When the user asks to see or browse their documents, open the load dialog instead.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
@@ -37,21 +38,24 @@ export interface DocumentWithOpening {
   opening: string;
 }
 
-/** The list_documents result for `docs`, in the order given. */
-export function renderDocumentList(docs: DocumentWithOpening[]): string {
+const dated = (iso: string, clock: Clock) => `${formatStamp(iso, clock)} (${formatDayAge(iso, clock)})`;
+
+/** The list_documents result for `docs`, in the order given, dated in the user's
+ * local time by `clock`. The current time heads this list rather than every turn's
+ * message: there it swayed Haiku's choices on turns that never use the date. */
+export function renderDocumentList(docs: DocumentWithOpening[], clock: Clock): string {
   if (docs.length === 0) return "The user has no documents.";
-  return docs
-    .map((d) => {
-      const collapsed = d.opening.replace(/\s+/g, " ").trim();
-      const opening =
-        collapsed === ""
-          ? "(empty)"
-          : collapsed.length > OPENING_CHARS
-            ? `${collapsed.slice(0, OPENING_CHARS)}…`
-            : collapsed;
-      return `- id ${d.id} | ${JSON.stringify(d.name)} | created ${d.createdAt.slice(0, 10)} | updated ${d.updatedAt.slice(0, 10)} | opens: ${opening}`;
-    })
-    .join("\n");
+  const lines = docs.map((d) => {
+    const collapsed = d.opening.replace(/\s+/g, " ").trim();
+    const opening =
+      collapsed === ""
+        ? "(empty)"
+        : collapsed.length > OPENING_CHARS
+          ? `${collapsed.slice(0, OPENING_CHARS)}…`
+          : collapsed;
+    return `- id ${d.id} | ${JSON.stringify(d.name)} | created ${dated(d.createdAt, clock)} | updated ${dated(d.updatedAt, clock)} | opens: ${opening}`;
+  });
+  return [`Current date and time (the user's local time): ${formatNow(clock)}`, ...lines].join("\n");
 }
 
 /** Run one lookup for the user; returns exactly the text the model gets back. */
@@ -60,11 +64,12 @@ export async function runLookup(
   userId: string,
   name: string,
   _input: unknown,
+  clock: Clock,
 ): Promise<string> {
   switch (name) {
     case "list_documents":
       // Read extra so the opening still fills OPENING_CHARS after whitespace collapses.
-      return renderDocumentList(await repos.documents.listWithOpenings(userId, OPENING_CHARS * 3));
+      return renderDocumentList(await repos.documents.listWithOpenings(userId, OPENING_CHARS * 3), clock);
     default:
       throw new Error(`Unknown lookup tool ${name}`);
   }
