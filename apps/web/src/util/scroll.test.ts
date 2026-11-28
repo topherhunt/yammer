@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrollCommandTop } from "./scroll";
+import { scrollCommandTop, scrollThumb } from "./scroll";
 
 const box = { scrollTop: 500, clientHeight: 400, scrollHeight: 2000 }; // max top 1600
 
@@ -25,5 +25,24 @@ describe("scrollCommandTop", () => {
     expect(scrollCommandTop({ ...box, scrollTop: 1500 }, { direction: "down", amount: "page", count: 1 }, 20)).toBe(1600);
     expect(scrollCommandTop({ ...box, scrollTop: 100 }, { direction: "up", amount: "page", count: 1 }, 20)).toBe(0);
     expect(scrollCommandTop({ scrollTop: 0, clientHeight: 400, scrollHeight: 100 }, { direction: "down", amount: "end", count: 1 }, 20)).toBe(0);
+  });
+});
+
+describe("scrollThumb", () => {
+  it("sizes the thumb to the share on screen and places it by how far down the view is", () => {
+    expect(scrollThumb(box)).toEqual({ size: 0.2, progress: 500 / 1600 });
+    expect(scrollThumb({ ...box, scrollTop: 0 })).toEqual({ size: 0.2, progress: 0 });
+    expect(scrollThumb({ ...box, scrollTop: 1600 })).toEqual({ size: 0.2, progress: 1 });
+  });
+
+  it("keeps the thumb on its track during iOS overscroll past either end", () => {
+    expect(scrollThumb({ ...box, scrollTop: -40 })?.progress).toBe(0);
+    expect(scrollThumb({ ...box, scrollTop: 1650 })?.progress).toBe(1);
+  });
+
+  it("shows no thumb when the content fits or the panel is hidden", () => {
+    expect(scrollThumb({ scrollTop: 0, clientHeight: 400, scrollHeight: 400 })).toBeNull();
+    expect(scrollThumb({ scrollTop: 0, clientHeight: 400, scrollHeight: 400.5 })).toBeNull();
+    expect(scrollThumb({ scrollTop: 0, clientHeight: 0, scrollHeight: 2000 })).toBeNull();
   });
 });

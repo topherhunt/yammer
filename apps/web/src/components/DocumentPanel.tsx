@@ -9,6 +9,7 @@ import { markdownInline } from "../editor/markdown-extension";
 import { randomWelcome } from "../util/welcome";
 import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
+import { ScrollIndicator } from "./ScrollIndicator";
 
 // The document surface: a CodeMirror 6 plain-text/markdown editor. Reducer edits
 // arrive as full-text updates on AppState; we turn each into a minimal CM change
@@ -48,6 +49,8 @@ export function DocumentPanel() {
   const lastDocIdRef = useRef<string | null>(null);
   // The latest reducer edit (its start to the cursor after it), not yet scrolled into view.
   const editToShowRef = useRef<SelectionRange | null>(null);
+  // CodeMirror's scrolling element, which exists only once the editor is created.
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   // A stable, randomly-framed welcome for the empty-document state.
   const [welcome] = useState(randomWelcome);
 
@@ -88,6 +91,7 @@ export function DocumentPanel() {
       }),
     });
     viewRef.current = view;
+    setScroller(view.scrollDOM);
     return () => {
       view.destroy();
       viewRef.current = null;
@@ -193,6 +197,7 @@ export function DocumentPanel() {
           aria-label={doc ? `Document: ${doc.name}` : "Document editor"}
           className="qa-document-editor h-full overflow-auto"
         />
+        <ScrollIndicator scroller={scroller} />
         {!doc && (
           // No document open: a centered welcome card over the (empty) editor.
           <div className="absolute inset-0 flex items-center justify-center p-6">

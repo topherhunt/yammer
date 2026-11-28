@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatEntry } from "@yammer/shared";
 import { cx } from "../util/cx";
 import { useAppStore } from "../store/context";
 import { scrollCommandTop } from "../util/scroll";
 import { ChatComposer } from "./ChatComposer";
+import { ScrollIndicator } from "./ScrollIndicator";
 import { SpendMeter } from "./SpendMeter";
 
 // The chat sidebar: a scrolling message list (dictated text, AI messages,
@@ -130,6 +131,9 @@ export function ChatSidebar() {
   const activePanel = useAppStore((s) => s.app.activePanel);
   const scrollCommand = useAppStore((s) => s.scrollCommand);
   const listRef = useRef<HTMLUListElement>(null);
+  // The list element for the scroll indicator, which needs it after mount.
+  const [list, setList] = useState<HTMLUListElement | null>(null);
+  useEffect(() => setList(listRef.current), []);
   // Whether to follow new messages: true unless the reader's last scroll left them
   // away from the bottom. Measured on scroll, not after an update, because a big
   // update has already pushed the bottom out of reach by the time it is measured.
@@ -176,63 +180,66 @@ export function ChatSidebar() {
 
   return (
     <div className="flex h-full flex-col">
-      <ul
-        ref={listRef}
-        // role="log" marks this as the running conversation transcript, so AT
-        // treats it as a live region (new dictation/AI/edit entries are announced)
-        // without competing with the assertive per-error aria-live entries.
-        role="log"
-        aria-label="Conversation"
-        aria-live="polite"
-        onScroll={onScroll}
-        className={cx("qa-chat-list flex flex-1 flex-col gap-2 overflow-y-auto p-3")}
-      >
-        {chat.length === 0 ? (
-          <li className="qa-chat-empty text-sm text-gray-400 dark:text-slate-500">
-            Say something to start writing.
-          </li>
-        ) : (
-          chat.map((entry, i) => {
-            const alignEnd = entry.kind === "user_message";
-            // Spinner while the model works this message, OR while research (which
-            // outlives the turn) runs -- pinned to the latest entry in that case.
-            const working =
-              entry.id === workingAnchorId ||
-              (researching && i === chat.length - 1);
-            return (
-              <li
-                key={entry.id}
-                // Each new entry grows from height 0 to its natural height over 300ms
-                // (grid-rows 0fr->1fr; see .qa-chat-anim). Alignment lives here on the
-                // flex item; the bubble styling lives on the inner content.
-                className={cx("qa-chat-anim", entryWrapperClass(entry))}
-              >
-                <div className="qa-chat-anim-inner">
-                  {working ? (
-                    <div
-                      className={cx(
-                        "flex items-end gap-1.5",
-                        alignEnd ? "justify-end" : "justify-start",
-                      )}
-                    >
-                      <span
-                        role="status"
-                        aria-label="The AI is working"
-                        className="qa-working-spinner mb-1 h-3.5 w-3.5 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <ChatMessageView entry={entry} />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ul
+          ref={listRef}
+          // role="log" marks this as the running conversation transcript, so AT
+          // treats it as a live region (new dictation/AI/edit entries are announced)
+          // without competing with the assertive per-error aria-live entries.
+          role="log"
+          aria-label="Conversation"
+          aria-live="polite"
+          onScroll={onScroll}
+          className={cx("qa-chat-list flex flex-1 flex-col gap-2 overflow-y-auto p-3")}
+        >
+          {chat.length === 0 ? (
+            <li className="qa-chat-empty text-sm text-gray-400 dark:text-slate-500">
+              Say something to start writing.
+            </li>
+          ) : (
+            chat.map((entry, i) => {
+              const alignEnd = entry.kind === "user_message";
+              // Spinner while the model works this message, OR while research (which
+              // outlives the turn) runs -- pinned to the latest entry in that case.
+              const working =
+                entry.id === workingAnchorId ||
+                (researching && i === chat.length - 1);
+              return (
+                <li
+                  key={entry.id}
+                  // Each new entry grows from height 0 to its natural height over 300ms
+                  // (grid-rows 0fr->1fr; see .qa-chat-anim). Alignment lives here on the
+                  // flex item; the bubble styling lives on the inner content.
+                  className={cx("qa-chat-anim", entryWrapperClass(entry))}
+                >
+                  <div className="qa-chat-anim-inner">
+                    {working ? (
+                      <div
+                        className={cx(
+                          "flex items-end gap-1.5",
+                          alignEnd ? "justify-end" : "justify-start",
+                        )}
+                      >
+                        <span
+                          role="status"
+                          aria-label="The AI is working"
+                          className="qa-working-spinner mb-1 h-3.5 w-3.5 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <ChatMessageView entry={entry} />
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <ChatMessageView entry={entry} />
-                  )}
-                </div>
-              </li>
-            );
-          })
-        )}
-      </ul>
+                    ) : (
+                      <ChatMessageView entry={entry} />
+                    )}
+                  </div>
+                </li>
+              );
+            })
+          )}
+        </ul>
+        <ScrollIndicator scroller={list} />
+      </div>
       <ChatComposer />
       <SpendMeter />
     </div>

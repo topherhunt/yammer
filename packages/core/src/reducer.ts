@@ -128,6 +128,8 @@ function appendVersion(
     // Move the insertion cursor to the end of whatever just changed, so dictated
     // continuations keep flowing from the latest edit rather than snapping elsewhere.
     cursor: cursorAfterChange(state.activeDocument!.text, version.fullText),
+    // A phone showing the chat switches to the document, so no change happens out of sight.
+    activePanel: version.fullText === state.activeDocument!.text ? state.activePanel : "document",
     // A committed edit consumes any version the AI had read for patching.
     readVersion: null,
     chat: [...state.chat, chatEntryFor(version, ctx)],

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import type { AppState } from "@yammer/shared";
 import { createVersion } from "@yammer/core";
@@ -20,9 +20,9 @@ const createV = createVersion({
   summary: "Created document",
 });
 
-// jsdom lays nothing out, so each test sets the editor's on-screen height (0 = hidden)
-// and the scroller's geometry by hand.
-function renderPanel(activePanel: AppState["activePanel"], height: number) {
+// jsdom lays nothing out, so the scroller's geometry is set by hand: 400px tall while
+// the document panel shows, 0 while the chat does (AppShell hides the document then).
+function renderPanel(activePanel: AppState["activePanel"]) {
   const scrollIntoView = vi.spyOn(EditorView, "scrollIntoView");
   const harness = renderWithStore(<DocumentPanel />, {
     initial: {
@@ -35,14 +35,16 @@ function renderPanel(activePanel: AppState["activePanel"], height: number) {
     },
   });
   const scroller = harness.container.querySelector<HTMLElement>(".qa-document-editor .cm-scroller")!;
-  const screen = { height, scrollTop: 0 };
-  Object.defineProperty(scroller, "clientHeight", { get: () => screen.height });
+  const screen = { scrollTop: 0 };
+  Object.defineProperty(scroller, "clientHeight", {
+    get: () => (harness.store.getState().app.activePanel === "document" ? 400 : 0),
+  });
   Object.defineProperty(scroller, "scrollHeight", { get: () => 1000 });
   Object.defineProperty(scroller, "scrollTop", {
     get: () => screen.scrollTop,
     set: (top: number) => (screen.scrollTop = top),
   });
-  return { ...harness, scrollIntoView, screen, view: EditorView.findFromDOM(scroller)! };
+  return { ...harness, scrollIntoView, screen, scroller, view: EditorView.findFromDOM(scroller)! };
 }
 
 const addLine = { type: "insert_text", position: "end", text: ADDED } as const;
@@ -51,7 +53,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("DocumentPanel scrolling to an edit", () => {
   it("scrolls an AI edit and the cursor after it into view, a line and a half from the edge", () => {
-    const { store, scrollIntoView, view } = renderPanel("document", 400);
+    const { store, scrollIntoView, view } = renderPanel("document");
 
     act(() => store.getState().dispatch(addLine, "ai"));
 
@@ -63,7 +65,7 @@ describe("DocumentPanel scrolling to an edit", () => {
   });
 
   it("lets a voice scroll in the same turn as an edit decide where the document sits", () => {
-    const { store, scrollIntoView, screen } = renderPanel("document", 400);
+    const { store, scrollIntoView, screen } = renderPanel("document");
 
     act(() => {
       store.getState().dispatch(addLine, "ai");
@@ -77,13 +79,28 @@ describe("DocumentPanel scrolling to an edit", () => {
     expect(screen.scrollTop).toBe(600);
   });
 
-  it("holds an edit made while the document panel is hidden until the panel shows", () => {
-    const { store, scrollIntoView, screen } = renderPanel("chat", 0);
+  it("switches a phone on the chat panel to the document and scrolls to an AI edit there", () => {
+    const { store, scrollIntoView } = renderPanel("chat");
 
     act(() => store.getState().dispatch(addLine, "ai"));
+
+    expect(store.getState().app.activePanel).toBe("document");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.calls[0]![0]).toMatchObject({
+      from: TEXT.length,
+      to: TEXT.length + ADDED.length,
+    });
+  });
+
+  it("holds an edit until the document shows when the same turn goes back to the chat", () => {
+    const { store, scrollIntoView } = renderPanel("chat");
+
+    act(() => {
+      store.getState().dispatch(addLine, "ai");
+      store.getState().dispatch({ type: "set_panel", panel: "chat" }, "ai");
+    });
     expect(scrollIntoView).not.toHaveBeenCalled();
 
-    screen.height = 400;
     act(() => store.getState().dispatch({ type: "set_panel", panel: "document" }, "user"));
 
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
@@ -91,5 +108,17 @@ describe("DocumentPanel scrolling to an edit", () => {
       from: TEXT.length,
       to: TEXT.length + ADDED.length,
     });
+  });
+});
+
+describe("DocumentPanel scroll indicator", () => {
+  it("shows how far down the document the view sits", () => {
+    const { container, screen, scroller } = renderPanel("document");
+
+    screen.scrollTop = 300; // halfway down 600px of scroll
+    fireEvent.scroll(scroller);
+
+    const thumb = container.querySelector<HTMLElement>(".qa-scroll-indicator .qa-scroll-thumb")!;
+    expect(thumb.style.top).toBe("50%");
   });
 });

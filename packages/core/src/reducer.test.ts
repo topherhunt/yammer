@@ -399,6 +399,45 @@ describe("scroll", () => {
   });
 });
 
+describe("showing the document when its text changes", () => {
+  it("switches a phone on the chat panel to the document for an edit", () => {
+    const { state } = applyAction(
+      docState("the cat sat", { activePanel: "chat" }),
+      { type: "edit_text", edits: [{ find: "cat", replace: "dog" }] },
+      makeCtx("ai"),
+    );
+    expect(state.activeDocument?.text).toBe("the dog sat");
+    expect(state.activePanel).toBe("document");
+  });
+
+  it("switches to the document for an undo made while the chat shows", () => {
+    const { state, actionErrors } = applyTurn(
+      docState("hello", { activePanel: "chat" }),
+      {
+        actions: [
+          { type: "insert_text", position: "end", text: " world" },
+          { type: "set_panel", panel: "chat" },
+          { type: "undo" },
+        ],
+      },
+      makeCtx("ai"),
+    );
+    expect(actionErrors).toEqual([null, null, null]);
+    expect(state.activeDocument?.text).toBe("hello");
+    expect(state.activePanel).toBe("document");
+  });
+
+  it("leaves the chat showing for a rename, which changes no text", () => {
+    const { state } = applyAction(
+      docState("hello", { activePanel: "chat" }),
+      { type: "rename_document", name: "Greeting" },
+      makeCtx("ai"),
+    );
+    expect(state.activeDocument?.name).toBe("Greeting");
+    expect(state.activePanel).toBe("chat");
+  });
+});
+
 describe("research", () => {
   it("research posts a thinking status and requests the research effect", () => {
     const { state, effects } = applyAction(

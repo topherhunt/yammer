@@ -117,6 +117,13 @@ describe("ChatSidebar scrolling", () => {
     expect(list.scrollTop).toBe(100);
   });
 
+  it("shows how far up the reader has scrolled on the indicator beside the list", () => {
+    const { container, readerScrollsTo } = setup({ chat, activePanel: "chat" });
+    readerScrollsTo(300); // halfway up 600px of scroll
+    const thumb = container.querySelector<HTMLElement>(".qa-scroll-indicator .qa-scroll-thumb")!;
+    expect(thumb.style.top).toBe("50%");
+  });
+
   it("pins to the newest message when the chat panel is shown", () => {
     const { list, store } = setup({ chat, activePanel: "document" });
     act(() => store.getState().dispatch({ type: "set_panel", panel: "chat" }));
