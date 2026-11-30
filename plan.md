@@ -346,7 +346,7 @@ Rationale:
 - Hosting: Racknerd VPS + Caddy + a SQLite file on the box (§15).
 - Testing: mocked default suite + opt-in live-API tier with per-run cost accounting and a hard budget cap (§10).
 
-**Residual small choices, all deferrable (none block Phases 0-3):** exact SFX sound design; the concrete Caddyfile/port mapping (settled at deploy time against your existing setup); whether to rename the repo directory from `yadda` to `yammer` (cosmetic). Longest-lived *risk* to keep watching is command-vs-dictation ambiguity (§14), which the golden eval set exists to catch.
+**Residual small choices, all deferrable (none block Phases 0-3):** exact SFX sound design; whether to rename the repo directory from `yadda` to `yammer` (cosmetic). Longest-lived *risk* to keep watching is command-vs-dictation ambiguity (§14), which the golden eval set exists to catch.
 
 ---
 
@@ -386,10 +386,10 @@ Each phase ends green (tests pass) and demoable.
 
 Deployed to an existing **Racknerd VPS** (ultra-budget), alongside other apps, fronted by **Caddy** as the reverse proxy (host-based routing on a shared IP, automatic TLS). This app is just another Node process: the Hono server serves the built React assets and the API, including the WebSocket STT proxy -- Caddy proxies WebSockets transparently, so no special infra. **No Fly/Render/Vercel.**
 
-- **Database:** a SQLite file on the box (`DATABASE_PATH`), created and migrated by the server at startup. No database server, no managed DB service. Back it up with `sqlite3 .backup` or Litestream; a plain copy of the live file can be corrupt.
-- **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client) live in server-side env on the VPS, never in the browser bundle.
-- **Deploy:** a lightweight script (you'll share your existing pattern from the other apps when we get there). Deployment is explicitly **later** -- not part of the initial build. Design keeps it a plain `node`-runnable server so it drops onto the box with minimal ceremony.
-- **Process/ports:** app listens on a local port; Caddy maps the public hostname to it. (Details TBD against your existing Caddyfile.)
+- **Database:** a SQLite file on the box (`DATABASE_PATH`), created and migrated by the server at startup. No database server, no managed DB service. Backed up with `VACUUM INTO` nightly and before every deploy's restart, 14 copies kept on the box; a plain copy of the live file can be corrupt.
+- **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client), `SESSION_SECRET` and the `ALLOWED_EMAILS` sign-in allowlist live in `/etc/yammer.env` on the VPS, never in the browser bundle.
+- **Deploy:** `devops/` follows the shared-host pattern of the user's other apps (per-app user, systemd unit, Caddy site file, `/srv/registry` entry). `pnpm build` bundles the server with all its dependencies into one file, so a deploy rsyncs only the bundle, the migrations and the web build; the host runs it with the Node 26 already at `/opt/node26`. Steps and scripts: `devops/README.md`.
+- **Process/ports:** the app binds `127.0.0.1:3141`; Caddy maps the public hostname to it and passes the `/api/stt` WebSocket through. `/health` answers once the process serves and the database responds.
 
 ---
 

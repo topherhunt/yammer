@@ -19,6 +19,7 @@ import {
   initialState,
   READ_VERSION_CONTINUE_CUE,
   type Action,
+  type ChatEntry,
   type ActionType,
   type AppState,
   type DialogKind,
@@ -62,8 +63,9 @@ export interface EvalCase {
   activePanel?: Panel;
   /** A version the model already opened, as in the follow-up turn after read_version. */
   readVersionSeq?: number;
-  /** Earlier turns of the conversation, oldest first, shown as recent chat. */
-  earlierChat?: { role: "user" | "ai"; text: string }[];
+  /** Earlier turns of the conversation, oldest first, shown as recent chat. A
+   * "scroll" entry is the record the reducer keeps of an AI scroll, e.g. "document up 2 lines". */
+  earlierChat?: { role: "user" | "ai" | "scroll"; text: string }[];
   /** Extra documents in the user's library, as list_documents reports them; undated
    * ones were created and updated "just now". */
   otherDocuments?: { id: string; name: string; opening?: string; createdAt?: string; updatedAt?: string }[];
@@ -216,12 +218,11 @@ function stateForCase(c: EvalCase): AppState {
       c.readVersionSeq === undefined
         ? null
         : { seq: c.readVersionSeq, text: history[c.readVersionSeq]!.fullText },
-    chat: (c.earlierChat ?? []).map(({ role, text }, i) => ({
-      kind: role === "user" ? ("user_message" as const) : ("ai_message" as const),
-      id: `c${i}`,
-      at: FIXED_AT,
-      text,
-    })),
+    chat: (c.earlierChat ?? []).map(({ role, text }, i): ChatEntry =>
+      role === "scroll"
+        ? { kind: "scroll", id: `c${i}`, at: FIXED_AT, author: "ai", summary: text }
+        : { kind: role === "user" ? "user_message" : "ai_message", id: `c${i}`, at: FIXED_AT, text },
+    ),
     // Where a live session's cursor sits: after the last edit, i.e. the end.
     cursor: c.docText.length,
     listening: "listening",
@@ -676,8 +677,11 @@ const SHOWING_CHAT: NonNullable<EvalCase["earlierChat"]> = [
 ];
 const DOCUMENT_SCROLLS: NonNullable<EvalCase["earlierChat"]> = [
   { role: "user", text: "Can you scroll down?" },
+  { role: "scroll", text: "document down 1 page" },
   { role: "user", text: "Now, can you scroll up like a tiny bit?" },
+  { role: "scroll", text: "document up 3 lines" },
   { role: "user", text: "Fantastic. Now scroll up another, I don't know, three lines." },
+  { role: "scroll", text: "document up 3 lines" },
 ];
 
 // A later session on that document, which still ends with two follow-ups the model
@@ -716,17 +720,25 @@ const SCROLLING_BACK_UP: NonNullable<EvalCase["earlierChat"]> = [
   { role: "ai", text: "I don't see a document with \"woodshop\" in its name. The closest is \"Woodchuck,\" which I'll open for you now. If you meant a different one, let me know." },
   { role: "user", text: "Yeah, this is the one. Can you scroll down please? And uh what do you think about this document? What's your assessment of where it is?" },
   { role: "ai", text: "Scrolled down. My assessment: the piece has a strong, playful hook and a clear through-line. The woodchuck tongue-twister becomes a vehicle for real stakes, \"the question on which our civilization quietly turns,\" and the closing paragraph lands the idea that the end of the world arrives through things we stopped wondering about. Weaknesses: the opening paragraphs repeat \"eschatological\" and \"question\" a lot, the \"Another five lines. Another three lines.\" at the end is a leftover dictation command that should be removed, and the stray leading space in paragraph 3 should go. Want me to clean those up?" },
+  { role: "scroll", text: "document down 1 page" },
   { role: "user", text: "Can you scroll up a couple of lines?" },
+  { role: "scroll", text: "document up 2 lines" },
   { role: "user", text: "Another couple lines." },
+  { role: "scroll", text: "document up 2 lines" },
 ];
 const SCROLLED_TO_THE_TOP: NonNullable<EvalCase["earlierChat"]> = [
   ...SCROLLING_BACK_UP,
   { role: "user", text: "And another five lines, please." },
+  { role: "scroll", text: "document down to the bottom" },
   { role: "user", text: "Now wait, I asked you to scroll up another five lines, but then you scrolled all the way back down to the bottom." },
   { role: "ai", text: "Sorry about that. I'll scroll up five lines now." },
+  { role: "scroll", text: "document up 5 lines" },
   { role: "user", text: "Now another five lines." },
+  { role: "scroll", text: "document up 5 lines" },
   { role: "user", text: "Another five lines" },
+  { role: "scroll", text: "document up 5 lines" },
   { role: "user", text: "Another three lines." },
+  { role: "scroll", text: "document up 3 lines" },
 ];
 
 const SCROLL_CASES: EvalCase[] = [
@@ -808,7 +820,7 @@ const SCROLL_CASES: EvalCase[] = [
     name: "\"do that again\" after a chat scroll repeats it",
     docText: WOODCHUCK,
     activePanel: "chat",
-    earlierChat: [...SHOWING_CHAT, { role: "user", text: "Now scroll down by five lines." }],
+    earlierChat: [...SHOWING_CHAT, { role: "user", text: "Now scroll down by five lines." }, { role: "scroll", text: "chat down 5 lines" }],
     transcript: "Do that again.",
     assert: ({ actions }) => ensureScrollsBy(actions, "chat", "chat", "down", "line", 5),
   },

@@ -115,6 +115,9 @@ export type ChatEntry =
       versionId: string;
       restoredFromVersionId: string;
     }
+  // A scroll the AI made, e.g. "document up 2 lines". Without it the model cannot
+  // tell which way a follow-up like "another five lines" should go.
+  | { kind: "scroll"; id: string; at: string; author: Author; summary: string }
   // A document boundary in the transcript: the session created or switched into a
   // document. Rendered as a visible divider so the user (and the LLM's context)
   // always know which document the surrounding messages belong to.

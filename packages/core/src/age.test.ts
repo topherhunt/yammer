@@ -40,10 +40,15 @@ describe("formatAge", () => {
 
 describe("formatDayAge", () => {
   it("names the calendar day relative to the clock's today", () => {
-    expect(formatDayAge(ny("2026-07-20T09:30"), clock)).toBe("today");
     expect(formatDayAge(ny("2026-07-19T17:10"), clock)).toBe("yesterday");
     expect(formatDayAge(ny("2026-07-18T10:00"), clock)).toBe("2 days ago");
     expect(formatDayAge(ny("2026-06-10T09:00"), clock)).toBe("40 days ago");
+  });
+
+  it("names the part of today, so 'this morning' is not left to the reader", () => {
+    expect(formatDayAge(ny("2026-07-20T09:30"), clock)).toBe("today, this morning");
+    expect(formatDayAge(ny("2026-07-20T12:00"), clock)).toBe("today, this afternoon");
+    expect(formatDayAge(ny("2026-07-20T17:00"), clock)).toBe("today, this evening");
   });
 });
 

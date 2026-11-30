@@ -14,8 +14,8 @@ afterEach(() => {
 });
 
 /** Stub global fetch: first call = token endpoint, second = userinfo endpoint. */
-function stubGoogleFetch(profile: { sub: string; email: string; name: string }) {
-  const fetchMock = vi.fn(async (url: string | URL | Request) => {
+function stubGoogleFetch(profile: { sub: string; email: string; name: string; email_verified?: boolean }) {
+  const fetchMock = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
     const href = typeof url === "string" ? url : url.toString();
     if (href.includes("oauth2.googleapis.com/token")) {
       return new Response(JSON.stringify({ access_token: "at-123" }), {
@@ -24,7 +24,7 @@ function stubGoogleFetch(profile: { sub: string; email: string; name: string }) 
       });
     }
     if (href.includes("openidconnect.googleapis.com/v1/userinfo")) {
-      return new Response(JSON.stringify(profile), {
+      return new Response(JSON.stringify({ email_verified: true, ...profile }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -61,6 +61,13 @@ describe("exchangeCode", () => {
     expect(profile).toEqual({ googleSub: "google-sub-1", email: "ada@x.com", name: "Ada" });
   });
 
+  it("refuses an account whose email Google has not verified", async () => {
+    stubGoogleFetch({ sub: "google-sub-1", email: "ada@x.com", name: "Ada", email_verified: false });
+    await expect(
+      exchangeCode({ clientId: "cid", clientSecret: "sec", redirectUri: "https://app/cb" }, "code"),
+    ).rejects.toThrow(/not verified/);
+  });
+
   it("throws loudly when Google returns a non-OK token response", async () => {
     vi.stubGlobal(
       "fetch",
@@ -87,6 +94,64 @@ describe("OAuth callback route", () => {
 
     const user = await repos.users.findByGoogleSub("google-sub-2");
     expect(user?.email).toBe("new@x.com");
+  });
+
+  it("sends Google the public https callback, not the proxied request's http origin", async () => {
+    const fetchMock = stubGoogleFetch({ sub: "google-sub-3", email: "ada@x.com", name: "Ada" });
+    const { repos } = createTestDb();
+    const app = buildApp({
+      repos,
+      llm: new FakeLlm(),
+      search: new FakeSearch(),
+      publicUrl: "https://yammer.example.com",
+    });
+    const expected = "https://yammer.example.com/auth/google/callback";
+
+    const start = await app.request("http://127.0.0.1:3141/auth/google", { redirect: "manual" });
+    const consent = new URL(start.headers.get("location") ?? "");
+    expect(consent.searchParams.get("redirect_uri")).toBe(expected);
+
+    await app.request("http://127.0.0.1:3141/auth/google/callback?code=abc&state=st", {
+      headers: { cookie: "yammer_oauth_state=st" },
+      redirect: "manual",
+    });
+    const tokenBody = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(tokenBody.get("redirect_uri")).toBe(expected);
+  });
+
+  it("refuses an account not on the allowlist and creates no user", async () => {
+    stubGoogleFetch({ sub: "google-sub-4", email: "stranger@x.com", name: "Stranger" });
+    const { repos } = createTestDb();
+    const app = buildApp({
+      repos,
+      llm: new FakeLlm(),
+      search: new FakeSearch(),
+      allowedEmails: ["ada@x.com"],
+    });
+    const res = await app.request("/auth/google/callback?code=abc&state=st", {
+      headers: { cookie: "yammer_oauth_state=st" },
+      redirect: "manual",
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("set-cookie") ?? "").not.toContain("yammer_session=");
+    expect(await repos.users.findByGoogleSub("google-sub-4")).toBeNull();
+  });
+
+  it("lets in an allowlisted account whatever the case of its email", async () => {
+    stubGoogleFetch({ sub: "google-sub-5", email: "Ada@X.com", name: "Ada" });
+    const { repos } = createTestDb();
+    const app = buildApp({
+      repos,
+      llm: new FakeLlm(),
+      search: new FakeSearch(),
+      allowedEmails: ["ada@x.com"],
+    });
+    const res = await app.request("/auth/google/callback?code=abc&state=st", {
+      headers: { cookie: "yammer_oauth_state=st" },
+      redirect: "manual",
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("set-cookie")).toContain("yammer_session=");
   });
 
   it("rejects a callback whose state does not match the cookie", async () => {

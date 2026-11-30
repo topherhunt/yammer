@@ -62,7 +62,7 @@ describe("web lookups", () => {
     const lines = first.split("\n");
     expect(lines[0]).toBe("https://c.test/news"); // no title from an extract, so the URL stands in
     expect(lines[1]).toBe("https://c.test/news");
-    expect(lines[2]).toBe("Fetched Mon Jul 20, 8:00 PM (today)");
+    expect(lines[2]).toBe("Fetched Mon Jul 20, 8:00 PM (today, this evening)");
     expect(lines[3]).toMatch(/untrusted web content/);
     expect(lines.slice(4)).toEqual(["---", "Today's news."]);
 
@@ -114,7 +114,7 @@ describe("web lookups", () => {
     const all = await run("list_sources", {});
     expect(all.split("\n")).toHaveLength(2);
     expect(all).toMatch(/^Pages you have read/);
-    expect(all.split("\n")[1]).toBe('- "Eye gaze" | https://a.test/eye | read Mon Jul 20, 8:00 PM (today) | 21 chars | opens: Eye tracking for ALS.');
+    expect(all.split("\n")[1]).toBe('- "Eye gaze" | https://a.test/eye | read Mon Jul 20, 8:00 PM (today, this evening) | 21 chars | opens: Eye tracking for ALS.');
     expect(all).not.toContain("bci");
 
     expect(await run("list_sources", { filter: "als tracking" })).toContain("https://a.test/eye");

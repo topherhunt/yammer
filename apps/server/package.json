@@ -9,7 +9,7 @@
     "test": "vitest run --passWithNoTests",
     "eval:live": "vitest run --config vitest.live.config.ts",
     "dev": "node --watch-path=src --watch-path=../../packages --watch-preserve-output --import ./scripts/load-env.mjs --import tsx src/index.ts",
-    "build": "echo \"build not yet implemented\" && exit 0"
+    "build": "vite build -c vite.build.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",

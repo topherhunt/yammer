@@ -75,10 +75,15 @@ export async function exchangeCode(
   const info = (await infoRes.json()) as {
     sub?: string;
     email?: string;
+    email_verified?: boolean;
     name?: string;
   };
   if (!info.sub || !info.email) {
     throw new Error("Google userinfo response missing sub/email.");
+  }
+  // The sign-in allowlist matches on email, which only means something once verified.
+  if (info.email_verified !== true) {
+    throw new Error(`Google account email ${info.email} is not verified.`);
   }
   return {
     googleSub: info.sub,

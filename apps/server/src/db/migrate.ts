@@ -4,13 +4,14 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
+import { SERVER_ROOT } from "../paths";
 
 export interface Migration {
   name: string;
   sql: string;
 }
 
-const MIGRATIONS_DIR = new URL("../../drizzle/", import.meta.url);
+const MIGRATIONS_DIR = new URL("drizzle/", SERVER_ROOT);
 
 export function readMigrations(dir: URL = MIGRATIONS_DIR): Migration[] {
   return readdirSync(dir)

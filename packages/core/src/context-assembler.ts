@@ -32,6 +32,8 @@ function chatText(entry: ChatEntry): { role: string; text: string } {
       return { role: entry.author, text: `[edit] ${entry.summary}` };
     case "restore":
       return { role: entry.author, text: `[restore] ${entry.summary}` };
+    case "scroll":
+      return { role: entry.author, text: `[scroll] ${entry.summary}` };
     case "document":
       return {
         role: "system",

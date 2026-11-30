@@ -490,7 +490,7 @@ describe("POST /api/turn (thin relay)", () => {
     });
     expect(res.status).toBe(200);
     const result = (await repos.turns.get(user.id, "t1"))!.lookups[0]!.result;
-    expect(result).toContain(`created ${formatStamp(listed!.createdAt, kiritimati)} (today)`);
+    expect(result).toContain(`created ${formatStamp(listed!.createdAt, kiritimati)} (today, this `);
   });
 
   it("rejects a context whose clock has an unknown time zone with 400", async () => {

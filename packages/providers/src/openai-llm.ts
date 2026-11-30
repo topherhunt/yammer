@@ -7,6 +7,7 @@
 import OpenAI from "openai";
 import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses";
 import {
+  llmActionTypes,
   type LlmProvider,
   type LlmRequest,
   type LlmResult,
@@ -54,6 +55,8 @@ export const yammerTurnJsonSchema: Record<string, unknown> = {
         properties: {
           type: {
             type: "string",
+            // Without the enum, Haiku sometimes files its question as {"type":"chatMessage"}.
+            enum: llmActionTypes,
             description: "The action discriminator, e.g. \"edit_text\".",
           },
         },

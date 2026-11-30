@@ -62,11 +62,15 @@ export function formatAge(iso: string, clock: Clock): string {
   return `${MONTHS[then.month - 1]!.slice(0, 3)} ${then.day}${year}`;
 }
 
-/** Which day `iso` fell on relative to today: "today", "yesterday", "12 days ago". */
+/** Which day `iso` fell on relative to today: "today, this morning" (or afternoon,
+ * from noon, or evening, from 5 PM), "yesterday", "12 days ago". */
 export function formatDayAge(iso: string, clock: Clock): string {
   const days = calendarDaysAgo(iso, clock);
   if (days < 0) return "after now";
-  if (days === 0) return "today";
+  if (days === 0) {
+    const { hour } = localTime(iso, clock.timeZone);
+    return `today, this ${hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}`;
+  }
   if (days === 1) return "yesterday";
   return `${days} days ago`;
 }

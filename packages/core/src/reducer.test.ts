@@ -411,6 +411,22 @@ describe("scroll", () => {
     ]);
   });
 
+  it("records each scroll in the chat, so a later 'another five lines' knows which way it went", () => {
+    let state = docState("x", { activePanel: "document", openDialog: "history" });
+    for (const action of [
+      { type: "scroll", target: "document", direction: "up", amount: "line", count: 2 },
+      { type: "scroll", target: "active", direction: "down", amount: "page", count: 0.5 },
+      { type: "scroll", target: "chat", direction: "down", amount: "end", count: 1 },
+    ] as const) {
+      state = applyAction(state, action, makeCtx("ai")).state;
+    }
+    expect(state.chat.map((e) => (e.kind === "scroll" ? `${e.author}: ${e.summary}` : e.kind))).toEqual([
+      "ai: document up 2 lines",
+      "ai: document down 0.5 page",
+      "ai: chat down to the bottom",
+    ]);
+  });
+
   it("closes an open dialog to scroll the panel a command names", () => {
     const { state, effects } = applyAction(
       docState("x", { activePanel: "document", openDialog: "history" }),

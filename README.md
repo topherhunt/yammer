@@ -80,6 +80,7 @@ YAMMER_LIVE=1 pnpm --filter @yammer/server eval:live   # needs ANTHROPIC_API_KEY
 - [`plan.md`](./plan.md) -- full blueprint: architecture, decisions, roadmap, backlog
 - [`vision.md`](./vision.md) -- the original vision
 - [`CLAUDE.md`](./CLAUDE.md) -- working guidelines for AI coding agents
+- [`devops/README.md`](./devops/README.md) -- deploying to the VPS
 
 ## License
 

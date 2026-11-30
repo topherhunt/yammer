@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { LlmResult, LookupTools } from "@yammer/shared";
+import { actionSchema, type LlmResult, type LookupTools } from "@yammer/shared";
 
 // Mock the openai SDK so createLlmProvider never touches the network. The mocked
 // client records constructor options and lets each test stage a `create` result.
@@ -280,6 +280,16 @@ describe("yammerTurnJsonSchema", () => {
     const props = yammerTurnJsonSchema.properties as Record<string, { type: string }>;
     expect(props.chatMessage!.type).toBe("string");
     expect(props.actions!.type).toBe("array");
+  });
+
+  it("limits an action's type to the actions the model may emit, so chatMessage cannot pose as one", () => {
+    const actions = (yammerTurnJsonSchema.properties as Record<string, { items: { properties: { type: { enum: string[] } } } }>).actions!;
+    const allowed = actions.items.properties.type.enum;
+    expect(allowed).toContain("edit_text");
+    expect(allowed).toContain("continue");
+    expect(allowed).not.toContain("chatMessage");
+    expect(allowed).not.toContain("commit_keyboard_edit");
+    expect(allowed).toHaveLength(actionSchema.options.length - 1);
   });
 });
 

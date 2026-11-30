@@ -231,6 +231,11 @@ export const actionSchema = z.discriminatedUnion("type", [
 export type Action = z.infer<typeof actionSchema>;
 export type ActionType = Action["type"];
 
+/** The action types the model may emit: all but the client-internal commit_keyboard_edit. */
+export const llmActionTypes: ActionType[] = actionSchema.options
+  .map((o) => o.shape.type.value)
+  .filter((t) => t !== "commit_keyboard_edit");
+
 /** The full envelope the LLM must return every turn.
  *
  * chatMessage is nullish, not just optional: the model is told to use it sparingly

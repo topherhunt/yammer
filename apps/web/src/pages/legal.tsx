@@ -11,7 +11,7 @@ function LegalShell(props: { title: string; children: ReactNode }) {
         &larr; Back to Yammer
       </a>
       <h1 className="mt-6 mb-2 text-3xl font-semibold">{props.title}</h1>
-      <p className="mb-8 text-sm text-slate-500">Last updated: July 2026</p>
+      <p className="mb-8 text-sm text-slate-500">Last updated: November 2026</p>
       <div className="space-y-5 leading-relaxed">{props.children}</div>
     </div>
   );
@@ -66,7 +66,8 @@ export function PrivacyPolicy() {
       <p>To provide the service, we send the data necessary to fulfill your requests to:</p>
       <ul className="list-disc space-y-2 pl-6">
         <li><strong>Google</strong> &mdash; sign-in.</li>
-        <li><strong>OpenAI</strong> &mdash; speech-to-text transcription and interpreting your commands.</li>
+        <li><strong>OpenAI</strong> &mdash; speech-to-text transcription.</li>
+        <li><strong>Anthropic</strong> (Claude) &mdash; interpreting your commands and writing replies and edits.</li>
         <li><strong>Tavily</strong> &mdash; web search and page reading, only when you ask Yammer to research something or read a page.</li>
       </ul>
       <p>We do not sell your data, show ads, or use third-party analytics or trackers.</p>
@@ -95,8 +96,8 @@ export function TermsOfService() {
       <H2>The service</H2>
       <p>
         Yammer is a voice-driven writing and research assistant. It uses
-        third-party AI services (including OpenAI) to transcribe speech and
-        interpret your commands, and Tavily for web search when you ask.
+        third-party AI services (OpenAI to transcribe speech, Anthropic to
+        interpret your commands) and Tavily for web search when you ask.
       </p>
 
       <H2>Your content</H2>

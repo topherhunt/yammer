@@ -37,6 +37,12 @@ export interface RouteDeps {
   repos: Repos;
   llm: LlmProvider;
   search: SearchProvider;
+  /** Origin Google redirects back to. Behind a TLS-terminating proxy the request
+   * URL says http://, which Google rejects, so production sets this; unset, the
+   * request's own origin is used (local dev). */
+  publicUrl?: string;
+  /** Lowercased emails allowed to sign in; unset, any Google account may. */
+  allowedEmails?: readonly string[];
 }
 
 const OAUTH_STATE_COOKIE = "yammer_oauth_state";
@@ -61,11 +67,12 @@ function publicUser(u: User) {
  */
 export function registerRoutes(app: Hono, deps: RouteDeps): void {
   const { repos } = deps;
+  const callbackUrl = (requestUrl: string): string =>
+    new URL("/auth/google/callback", deps.publicUrl ?? requestUrl).toString();
 
   // -- Google OAuth (no session required) --------------------------------
   app.get("/auth/google", (c) => {
-    const redirectUri = new URL("/auth/google/callback", c.req.url).toString();
-    const config = googleConfigFromEnv(redirectUri);
+    const config = googleConfigFromEnv(callbackUrl(c.req.url));
     const state = randomUUID();
     setCookie(c, OAUTH_STATE_COOKIE, state, {
       httpOnly: true,
@@ -86,8 +93,10 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     if (!state || state !== savedState) {
       return c.json({ error: "invalid oauth state" }, 400);
     }
-    const redirectUri = new URL("/auth/google/callback", c.req.url).toString();
-    const profile = await exchangeCode(googleConfigFromEnv(redirectUri), code);
+    const profile = await exchangeCode(googleConfigFromEnv(callbackUrl(c.req.url)), code);
+    if (deps.allowedEmails && !deps.allowedEmails.includes(profile.email.toLowerCase())) {
+      return c.text(`${profile.email} is not allowed to sign in to Yammer.`, 403);
+    }
 
     let user = await repos.users.findByGoogleSub(profile.googleSub);
     if (!user) user = await repos.users.create(profile);

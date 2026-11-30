@@ -59,6 +59,13 @@ function ChatMessageView({ entry }: { entry: ChatEntry }) {
           restored: {entry.summary}
         </div>
       );
+    case "scroll":
+      return (
+        <div className="qa-chat-entry qa-chat-scroll text-xs text-gray-600 dark:text-slate-300">
+          <span className="font-medium">{entry.author === "ai" ? "AI" : "You"}</span> scrolled:{" "}
+          {entry.summary}
+        </div>
+      );
     case "document":
       // A centered divider marking a document boundary in the session transcript.
       return (

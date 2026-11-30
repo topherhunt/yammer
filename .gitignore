@@ -9,6 +9,7 @@ coverage/
 .DS_Store
 test-costs.jsonl
 apps/server/data/
+devops/*.env
 yammer-debug.log
 *.ignore.*
 

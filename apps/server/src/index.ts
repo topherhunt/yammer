@@ -10,6 +10,7 @@
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SERVER_ROOT } from "./paths";
 import { getRequestListener } from "@hono/node-server";
 import { createLlmProviderForModel, createSearchProvider } from "@yammer/providers";
 import { buildApp } from "./app";
@@ -33,8 +34,14 @@ function requireEnv(name: string): string {
 
 const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT ?? 3141);
-// apps/server/src/index.ts -> apps/web
-const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
+const webRoot = fileURLToPath(new URL("../web/", SERVER_ROOT));
+// Production sits behind Caddy on a shared host: bind to localhost only, build the
+// OAuth callback from the public https URL, and let only the listed accounts in.
+const host = isProd ? requireEnv("HOST") : undefined;
+const publicUrl = isProd ? requireEnv("PUBLIC_URL") : undefined;
+const allowedEmails = isProd
+  ? requireEnv("ALLOWED_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
+  : undefined;
 
 const sqlite = openSqlite(requireEnv("DATABASE_PATH"));
 const migrated = applyMigrations(sqlite, readMigrations());
@@ -50,7 +57,12 @@ const llm = createLlmProviderForModel(llmModel(), {
 });
 const search = createSearchProvider({ apiKey: requireEnv("TAVILY_API_KEY") });
 
-const app = buildApp({ repos, llm, search });
+const app = buildApp({ repos, llm, search, publicUrl, allowedEmails });
+// Deploy and status scripts poll this; it proves the process serves AND the database answers.
+app.get("/health", (c) => {
+  sqlite.prepare("SELECT 1").get();
+  return c.json({ ok: true });
+});
 
 // STT WebSocket proxy: the key stays here; the browser only ever talks to us.
 const sttLimits = sttLimitsFromEnv();
@@ -65,7 +77,7 @@ const openSttUpstream: OpenSttUpstream = (params) =>
 
 const honoListener = getRequestListener(app.fetch);
 const isApiPath = (url: string): boolean =>
-  url.startsWith("/api") || url.startsWith("/auth");
+  url.startsWith("/api") || url.startsWith("/auth") || url === "/health";
 
 let requestHandler: http.RequestListener;
 
@@ -105,9 +117,9 @@ attachSttUpgrade(server, {
   limits: sttLimits,
   concurrency: sttConcurrency,
 });
-server.listen(port, () => {
+server.listen(port, host, () => {
   // eslint-disable-next-line no-console
   console.log(
-    `Yammer listening on http://localhost:${port}/  (${isProd ? "production" : "dev"})`,
+    `Yammer listening on http://${host ?? "localhost"}:${port}/  (${isProd ? "production" : "dev"})`,
   );
 });

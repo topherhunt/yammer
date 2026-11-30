@@ -549,9 +549,23 @@ export function applyAction(
             : state.activePanel === "chat"
               ? "chat"
               : "document";
+      const distance =
+        action.amount === "end"
+          ? `to the ${action.direction === "up" ? "top" : "bottom"}`
+          : `${action.count} ${action.amount}${action.count === 1 || action.count < 1 ? "" : "s"}`;
+      const scrolled: ChatEntry = {
+        kind: "scroll",
+        id: ctx.newId(),
+        at: ctx.now(),
+        author: ctx.author,
+        summary: `${target} ${action.direction} ${distance}`,
+      };
+      const chat = [...state.chat, scrolled];
       return {
         state:
-          target === "dialog" ? state : { ...state, activePanel: target, openDialog: null },
+          target === "dialog"
+            ? { ...state, chat }
+            : { ...state, chat, activePanel: target, openDialog: null },
         effects: [
           {
             type: "scroll_to",

@@ -7,14 +7,10 @@
 // YAMMER_DEBUG_LOG. Best-effort: a write failure never breaks a request.
 
 import { appendFileSync } from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SERVER_ROOT } from "./paths";
 
-const DEFAULT_LOG_PATH = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../..",
-  "yammer-debug.log",
-);
+const DEFAULT_LOG_PATH = fileURLToPath(new URL("../../yammer-debug.log", SERVER_ROOT));
 
 /** Absolute path of the debug log currently in use (for a one-time startup note). */
 export const debugLogPath = process.env.YAMMER_DEBUG_LOG ?? DEFAULT_LOG_PATH;
