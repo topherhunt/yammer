@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeMicCapture, FakeVadDetector } from "../voice/fakes";
 import { FakeWebSocket } from "./fake-socket";
 import { WsSttClient } from "./ws-stt";
@@ -158,6 +158,66 @@ describe("audio gating", () => {
     h.vad.emitSpeechStart();
     h.vad.emitSpeechEnd();
     expect(seen).toEqual([true, false]);
+  });
+});
+
+describe("word stall (background chatter holds the VAD open)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function speaking() {
+    const h = makeClient(); // sampleRate 16000
+    const finals: string[] = [];
+    h.client.onFinal((t) => finals.push(t));
+    h.client.start();
+    h.socket.open();
+    h.socket.server({ type: "ready" });
+    h.vad.emitSpeechStart();
+    h.mic.emitFrame(new Int16Array(2000)); // >= 1920-sample commit floor
+    return { h, finals };
+  }
+  const commits = (h: ReturnType<typeof makeClient>) =>
+    h.socket.sentControl.filter((m) => (m as { type: string }).type === "commit").length;
+
+  it("sends the utterance 5s after the last new word while the VAD still hears speech, and keeps listening", () => {
+    const { h, finals } = speaking();
+    h.socket.server({ type: "interim", text: "hello" });
+    vi.advanceTimersByTime(4999);
+    h.socket.server({ type: "interim", text: "hello there" }); // a new word restarts the countdown
+    vi.advanceTimersByTime(4999);
+    expect(finals).toEqual([]);
+
+    vi.advanceTimersByTime(1);
+    expect(finals).toEqual(["hello there"]);
+    expect(commits(h)).toBe(1);
+
+    // Still listening: audio keeps streaming, and the next words become the next utterance.
+    h.socket.server({ type: "final", text: "Hello there.", seconds: 0.4 }); // the redundant upstream final
+    h.mic.emitFrame(new Int16Array(2000));
+    expect(h.socket.sentBinary).toHaveLength(2);
+    h.socket.server({ type: "interim", text: "and more" });
+    h.vad.emitSpeechEnd();
+    expect(finals).toEqual(["hello there", "and more"]);
+  });
+
+  it("never fires without transcribed words, or after end-of-speech already sent the utterance", () => {
+    const { h, finals } = speaking();
+    vi.advanceTimersByTime(60_000); // chatter with no words: keep waiting
+    expect(commits(h)).toBe(0);
+
+    h.socket.server({ type: "interim", text: "hi" });
+    h.vad.emitSpeechEnd();
+    vi.advanceTimersByTime(10_000);
+    expect(finals).toEqual(["hi"]);
+    expect(commits(h)).toBe(1);
+  });
+
+  it("is cancelled by stop()", () => {
+    const { h, finals } = speaking();
+    h.socket.server({ type: "interim", text: "hello" });
+    h.client.stop();
+    vi.advanceTimersByTime(10_000);
+    expect(finals).toEqual([]);
   });
 });
 

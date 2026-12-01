@@ -58,6 +58,9 @@ export interface WsSttOptions {
   /** Backoff before the Nth (0-based) reconnect attempt, in ms. Default is a
    * bounded exponential; overridable so tests can drop the wait. */
   reconnectDelayMs?: (attempt: number) => number;
+  /** Submit an utterance whose transcript hasn't grown for this long, even though
+   * the VAD still hears speech (quiet background chatter can hold it open). Default 5000. */
+  wordStallMs?: number;
 }
 
 export class WsSttClient implements SttProvider {
@@ -104,6 +107,8 @@ export class WsSttClient implements SttProvider {
   private dormant = false;
   /** Speech ended before the (re)connection was ready: commit once it is. */
   private commitWhenReady = false;
+  private readonly wordStallMs: number;
+  private wordStallHandle: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly opts: WsSttOptions) {
     // ~4s of 128-sample worklet frames at 24 kHz: enough to cover a reconnect's
@@ -112,6 +117,7 @@ export class WsSttClient implements SttProvider {
     this.maxReconnectAttempts = opts.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs =
       opts.reconnectDelayMs ?? ((attempt) => Math.min(8000, 250 * 2 ** attempt));
+    this.wordStallMs = opts.wordStallMs ?? 5000;
     opts.mic.onFrame((frame) => this.onMicFrame(frame));
     opts.vad.onSpeechStart(() => {
       this.speaking = true;
@@ -200,6 +206,7 @@ export class WsSttClient implements SttProvider {
    * surface it and schedule a bounded, backed-off reconnect, then give up with a
    * persistent error once retries are exhausted. */
   private handleDrop(): void {
+    this.clearWordStall();
     this.socket = null;
     this.ready = false;
     this.commitWhenReady = false;
@@ -238,6 +245,7 @@ export class WsSttClient implements SttProvider {
       clearTimeout(this.reconnectHandle);
       this.reconnectHandle = null;
     }
+    this.clearWordStall();
     this.opts.mic.stop();
     this.opts.vad.stop();
     this.speaking = false;
@@ -292,11 +300,12 @@ export class WsSttClient implements SttProvider {
     this.sentSamplesSinceCommit += frame.length;
   }
 
-  /** On end-of-speech: commit the utterance to the upstream (so it closes + bills
+  /** On end-of-speech (or a word stall): commit the utterance to the upstream (so it closes + bills
    * the segment) and IMMEDIATELY submit its transcript from the accumulated interim,
    * rather than waiting for the upstream's `completed`. Guarded: a segment under
    * ~120 ms of audio is a fleeting VAD blip -- neither committed nor submitted. */
   private finalizeUtterance(): void {
+    this.clearWordStall();
     const socket = this.socket;
     if (!socket) return;
     if (socket.readyState !== WS_OPEN || !this.ready) {
@@ -346,6 +355,7 @@ export class WsSttClient implements SttProvider {
       case "interim":
         // The bridge sends the running (accumulated) transcript; keep the latest so
         // end-of-speech can submit it without awaiting `completed`.
+        if (msg.text !== this.latestInterim && this.speaking) this.armWordStall();
         this.latestInterim = msg.text;
         for (const cb of this.interimCbs) cb(msg.text);
         break;
@@ -387,6 +397,21 @@ export class WsSttClient implements SttProvider {
   private flushPrebuffer(): void {
     for (const frame of this.prebuffer) this.sendFrame(frame);
     this.prebuffer = [];
+  }
+
+  /** (Re)start the countdown to submitting the utterance as is: each new word restarts it. */
+  private armWordStall(): void {
+    this.clearWordStall();
+    this.wordStallHandle = setTimeout(() => {
+      this.wordStallHandle = null;
+      if (this.speaking) this.finalizeUtterance();
+    }, this.wordStallMs);
+  }
+
+  private clearWordStall(): void {
+    if (this.wordStallHandle === null) return;
+    clearTimeout(this.wordStallHandle);
+    this.wordStallHandle = null;
   }
 
   private emitVad(speaking: boolean): void {

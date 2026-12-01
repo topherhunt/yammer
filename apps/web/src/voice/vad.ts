@@ -31,10 +31,9 @@ export class SileroVadDetector implements VadDetector {
         onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/",
         // Silence (ms) after speech before we declare the sentence over. Too low and
         // it cuts off mid-sentence on a natural pause and ships a half-sentence; too
-        // high and the reply feels laggy. 1000ms leaves room to draw breath between
-        // clauses. This is THE knob for "it keeps cutting me off" -- raise it further
-        // (1200-1500) if pauses still trip it. (Total wait before send is this plus
-        // the optimistic-send grace window.) Overridable via VITE_VAD_REDEMPTION_MS.
+        // high and the reply feels laggy. This is THE knob for "it keeps cutting me
+        // off". Overridable via VITE_VAD_REDEMPTION_MS. Chatter that never reads as
+        // silence is ended by the STT client's word-stall timer instead (ws-stt.ts).
         redemptionMs: Number(import.meta.env.VITE_VAD_REDEMPTION_MS) || 1500,
         onSpeechStart: () => {
           for (const cb of this.startCbs) cb();

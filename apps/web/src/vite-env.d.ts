@@ -12,4 +12,6 @@ interface ImportMetaEnv {
   readonly VITE_VOSK_MIN_CONFIDENCE?: string;
   /** "1" logs every final wake-word result (text + confidences) for tuning. */
   readonly VITE_VOSK_DEBUG?: string;
+  /** Ms of no new transcribed words before an utterance is sent while the VAD still hears speech. Default 5000. */
+  readonly VITE_WORD_STALL_MS?: string;
 }

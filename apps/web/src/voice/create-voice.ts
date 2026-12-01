@@ -52,6 +52,7 @@ export function createVoice(
     mic,
     vad,
     latency: "low",
+    ...(import.meta.env.VITE_WORD_STALL_MS ? { wordStallMs: Number(import.meta.env.VITE_WORD_STALL_MS) } : {}),
     // Route socket/protocol/reconnect failures into the chat error log via the
     // store's public voice-error channel (shown + announced via aria-live).
     onError: (message) => store.getState().pushVoiceError(message),
