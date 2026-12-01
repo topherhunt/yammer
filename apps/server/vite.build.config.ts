@@ -17,4 +17,7 @@ export default defineConfig({
     },
   },
   ssr: { noExternal: true },
+  // ws's optional native `bufferutil` isn't installed, and Vite bundles it as an empty object that ws's try/require
+  // accepts, so the first browser frame crashed the process. This is ws's documented switch for its JS fallback.
+  define: { "process.env.WS_NO_BUFFER_UTIL": JSON.stringify("1") },
 });
