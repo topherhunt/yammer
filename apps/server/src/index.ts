@@ -116,6 +116,7 @@ if (isProd) {
 const server = http.createServer(requestHandler);
 attachSttUpgrade(server, {
   repos,
+  allowedOrigin: publicUrl ? new URL(publicUrl).origin : undefined,
   openUpstream: openSttUpstream,
   limits: sttLimits,
   concurrency: sttConcurrency,

@@ -21,6 +21,8 @@ import { dailySpend, overCap } from "../spend";
 
 export interface SttUpgradeDeps {
   repos: Repos;
+  /** The only browser Origin allowed to open /api/stt (the public site, in production); undefined skips the check (dev). */
+  allowedOrigin: string | undefined;
   openUpstream: OpenSttUpstream;
   limits: SttLimits;
   concurrency: SttConcurrencyRegistry;
@@ -62,7 +64,7 @@ function wsClientChannel(ws: WebSocket): SttClientChannel {
 
 /**
  * Attach the STT WebSocket upgrade handler to `server`. Non-/api/stt upgrade
- * attempts are refused at the socket level; /api/stt completes the handshake and
+ * attempts and (in production) other origins are refused at the socket level; /api/stt completes the handshake and
  * then defers entirely to the bridge (which itself refuses unauthenticated,
  * over-spend-cap or over-concurrency sessions with a `closed` frame and no upstream).
  */
@@ -76,6 +78,11 @@ export function attachSttUpgrade(server: ServerType, deps: SttUpgradeDeps): void
     // req.url is a path (+query); the host is irrelevant for the path check.
     const pathname = (req.url ?? "").split("?")[0];
     if (pathname !== STT_PATH) {
+      socket.destroy();
+      return;
+    }
+    // Another site's page could otherwise open the socket with this site's cookie (sibling subdomains count as same-site).
+    if (deps.allowedOrigin !== undefined && req.headers.origin !== deps.allowedOrigin) {
       socket.destroy();
       return;
     }

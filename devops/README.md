@@ -42,4 +42,4 @@ To restore a backup: stop the service, copy the snapshot over `/srv/yammer/data/
 ## Not yet done
 
 - **Backups stay on the box.** Nothing copies them off racknerd1 yet.
-- **No WebSocket Origin check or rate limit** (plan.md §16, deploy-hardening). Each account has a $5.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.
+- **No rate limit** (plan.md §16, deploy-hardening). Each account has a $5.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.

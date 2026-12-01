@@ -42,10 +42,11 @@ const openUpstreamNever: OpenSttUpstream = () => {
   throw new Error("openUpstream must not be called on an auth rejection");
 };
 
-function deps(repos: Repos): Parameters<typeof attachSttUpgrade>[1] {
+function deps(repos: Repos, allowedOrigin?: string): Parameters<typeof attachSttUpgrade>[1] {
   const limits = sttLimitsFromEnv({});
   return {
     repos,
+    allowedOrigin,
     openUpstream: openUpstreamNever,
     limits,
     concurrency: createConcurrencyRegistry(limits.maxPerUser),
@@ -97,5 +98,42 @@ describe("attachSttUpgrade -- authentication rejection", () => {
 
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(findById).not.toHaveBeenCalled();
+  });
+
+  it("destroys the socket at once for an upgrade from another origin, or none, without touching the DB", () => {
+    const findById = vi.fn(async () => null);
+    const repos = { users: { findById } } as unknown as Repos;
+    const { server, emitUpgrade } = fakeServer();
+    attachSttUpgrade(server, deps(repos, "https://yammer.example.com"));
+    const cookie = `${SESSION_COOKIE}=${signSession("user-42", 0, SECRET)}`;
+
+    for (const headers of [{ cookie, origin: "https://evil.example.com" }, { cookie }]) {
+      const destroy = vi.fn();
+      emitUpgrade({ url: "/api/stt", headers }, { destroy });
+      expect(destroy).toHaveBeenCalledTimes(1);
+    }
+    expect(findById).not.toHaveBeenCalled();
+  });
+
+  it("lets an upgrade from the app's own origin through to authentication", async () => {
+    const findById = vi.fn(async () => {
+      throw new Error("stop here");
+    });
+    const repos = { users: { findById } } as unknown as Repos;
+    const { server, emitUpgrade } = fakeServer();
+    attachSttUpgrade(server, deps(repos, "https://yammer.example.com"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    emitUpgrade(
+      {
+        url: "/api/stt",
+        headers: { cookie: `${SESSION_COOKIE}=${signSession("user-42", 0, SECRET)}`, origin: "https://yammer.example.com" },
+      },
+      { destroy: vi.fn() },
+    );
+    await flush();
+
+    expect(findById).toHaveBeenCalledWith("user-42");
+    errorLog.mockRestore();
   });
 });
