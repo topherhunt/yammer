@@ -200,6 +200,83 @@ describe("logout", () => {
   });
 });
 
+describe("email + password accounts", () => {
+  const post = (app: ReturnType<typeof buildApp>, path: string, body: unknown, contentType = "application/json") =>
+    app.request(path, { method: "POST", headers: { "content-type": contentType }, body: JSON.stringify(body) });
+  const sessionOf = (res: Response) => {
+    const cookie = res.headers.get("set-cookie")?.match(/yammer_session=[^;]+/)?.[0];
+    if (!cookie) throw new Error("response set no session cookie");
+    return { cookie };
+  };
+  const meEmail = async (app: ReturnType<typeof buildApp>, headers: Record<string, string>) =>
+    ((await (await app.request("/api/me", { headers })).json()) as { user: { email: string } }).user.email;
+
+  it("signs up a new account, returns it, and signs the browser in as it", async () => {
+    const { repos } = createTestDb();
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    const res = await post(app, "/auth/signup", { email: " pat@example.com ", password: "x" });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { user: { email: string } }).user.email).toBe("pat@example.com");
+    expect(await meEmail(app, sessionOf(res))).toBe("pat@example.com");
+  });
+
+  it("logs in with the right password, ignoring the email's case, and refuses a wrong one or an unknown email alike", async () => {
+    const { repos } = createTestDb();
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    await post(app, "/auth/signup", { email: "Pat@example.com", password: "secret" });
+
+    const ok = await post(app, "/auth/login", { email: "pat@EXAMPLE.com", password: "secret" });
+    expect(ok.status).toBe(200);
+    expect(await meEmail(app, sessionOf(ok))).toBe("Pat@example.com");
+
+    for (const creds of [
+      { email: "pat@example.com", password: "Secret" },
+      { email: "nobody@example.com", password: "secret" },
+    ]) {
+      const res = await post(app, "/auth/login", creds);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Wrong email or password." });
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }
+  });
+
+  it("refuses to sign up an email any account already has, password or Google, ignoring case", async () => {
+    const { repos } = createTestDb();
+    await seedUser(repos, { email: "google@example.com" });
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    await post(app, "/auth/signup", { email: "pat@example.com", password: "a" });
+
+    for (const email of ["PAT@example.com", "Google@example.com"]) {
+      const res = await post(app, "/auth/signup", { email, password: "b" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "An account with this email already exists." });
+    }
+    // The Google account is not reachable by password.
+    expect((await post(app, "/auth/login", { email: "google@example.com", password: "b" })).status).toBe(401);
+  });
+
+  it("rejects a missing email or password, and a non-JSON body, with 400", async () => {
+    const { repos } = createTestDb();
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    expect(await (await post(app, "/auth/signup", { email: "pat", password: "a" })).json()).toEqual({ error: "Enter an email address." });
+    expect(await (await post(app, "/auth/signup", { email: "pat@example.com", password: "" })).json()).toEqual({ error: "Enter a password." });
+    const form = await post(app, "/auth/login", { email: "pat@example.com", password: "a" }, "text/plain");
+    expect(form.status).toBe(400);
+    expect(await form.json()).toEqual({ error: "expected a JSON body" });
+  });
+
+  it("holds sign-up and log-in to the sign-in allowlist", async () => {
+    const { repos } = createTestDb();
+    const open = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    await post(open, "/auth/signup", { email: "outsider@example.com", password: "a" });
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch(), allowedEmails: ["pat@example.com"] });
+
+    expect((await post(app, "/auth/signup", { email: "Pat@example.com", password: "a" })).status).toBe(200);
+    expect((await post(app, "/auth/signup", { email: "eve@example.com", password: "a" })).status).toBe(403);
+    expect((await post(app, "/auth/login", { email: "outsider@example.com", password: "a" })).status).toBe(403);
+  });
+});
+
 describe("documents CRUD", () => {
   it("creates, reads, lists, and renames a document for its owner", async () => {
     const { repos } = createTestDb();

@@ -5,6 +5,7 @@ import { createVersion } from "@yammer/core";
 import { DialogHost } from "./DialogHost";
 import { useStoreApi } from "../store/context";
 import { renderWithStore } from "../test/render";
+import { AccountContext } from "../account";
 
 const v0 = createVersion({
   id: "v0",
@@ -157,6 +158,36 @@ describe("DialogHost load dialog", () => {
     expect(age()).toBe("updated 59 minutes ago");
     act(() => vi.advanceTimersByTime(60_000));
     expect(age()).toBe("updated 1 hour ago");
+  });
+});
+
+describe("DialogHost menu", () => {
+  it("leads every menu item with a decorative icon before its label", () => {
+    const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
+    const items = Array.from(container.querySelectorAll(".qa-dialog-menu .qa-dialog-body button"));
+    expect(items.length).toBe(9);
+    for (const item of items) {
+      const icon = item.firstElementChild as HTMLElement;
+      expect(icon.classList.contains("qa-menu-icon")).toBe(true);
+      expect(icon.className).toMatch(/\bbi-[a-z0-9-]+\b/);
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+    }
+    expect(container.querySelector(".qa-menu-help")?.textContent).toBe("Help");
+  });
+
+  it("says which account is logged in, and says nothing when there is no account", () => {
+    const signedIn = renderWithStore(
+      <AccountContext.Provider value="pat@example.com">
+        <DialogHost />
+      </AccountContext.Provider>,
+      { initial: { openDialog: "menu" } },
+    );
+    expect(signedIn.container.querySelector(".qa-dialog-menu .qa-menu-account")?.textContent).toBe("Logged in as pat@example.com");
+    signedIn.unmount();
+
+    const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
+    expect(container.querySelector(".qa-dialog-menu")).not.toBeNull();
+    expect(container.querySelector(".qa-menu-account")).toBeNull();
   });
 });
 

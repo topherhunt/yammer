@@ -21,15 +21,23 @@ import type {
 
 const json = (name: string) => text(name, { mode: "json" });
 
-export const users = sqliteTable("users", {
-  id: text("id").primaryKey(),
-  googleSub: text("google_sub").notNull().unique(),
-  email: text("email").notNull(),
-  name: text("name").notNull(),
-  createdAt: text("created_at").notNull(),
-  settings: json("settings").notNull().$type<Settings>(),
-  sessionVersion: integer("session_version").notNull().default(0),
-});
+// An account signs in with Google (googleSub), a password, or both; at least one is set.
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    googleSub: text("google_sub").unique(),
+    passwordHash: text("password_hash"),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    createdAt: text("created_at").notNull(),
+    settings: json("settings").notNull().$type<Settings>(),
+    sessionVersion: integer("session_version").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("users_password_email").on(sql`lower(${t.email})`).where(sql`${t.passwordHash} IS NOT NULL`),
+  ],
+);
 
 export const documents = sqliteTable(
   "documents",

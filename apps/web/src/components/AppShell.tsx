@@ -32,7 +32,10 @@ export function AppShell() {
           >
             ☰
           </button>
-          <span className="font-semibold">Yammer</span>
+          <span className="qa-app-title flex items-center gap-1.5 font-semibold">
+            <i className="qa-app-logo qa-rainbow bi bi-megaphone-fill" aria-hidden="true" />
+            Yammer
+          </span>
         </div>
         {/* Mobile-only panel toggle. */}
         <div className="qa-panel-toggle flex gap-1 md:hidden">

@@ -107,7 +107,7 @@ export interface ApiClient {
 
   /** POST /api/turns/:id/outcome -- what the store did with a turn's actions. */
   reportTurnOutcome(turnId: string, outcome: TurnOutcome): Promise<void>;
-  /** Server-rendered .docx bytes (marked -> HTML -> html-to-docx). */
+  /** Server-rendered .docx bytes (marked tokens -> docx). */
   exportDocx(documentId: string): Promise<Blob>;
   /** GET /api/diagnostics -- the server's diagnostic log (apps/server/src/api/
    * diagnostics.ts) for the document's sessions, or just this session with no

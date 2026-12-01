@@ -47,24 +47,36 @@ export function applyMigrations(sqlite: DatabaseSync, migrations: Migration[]): 
     );
   }
 
+  // Foreign keys are off while migrations run (SQLite's table-rebuild recipe): with
+  // them on, rebuilding a referenced table's DROP TABLE would cascade-delete every
+  // row that references it. Each migration must still leave every reference valid.
+  // The pragma is a no-op inside a transaction, so it is set around the loop.
+  const fkOn = (sqlite.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys === 1;
+  sqlite.exec("PRAGMA foreign_keys = OFF");
   const ran: string[] = [];
-  for (const m of migrations) {
-    if (applied.has(m.name)) continue;
-    sqlite.exec("BEGIN");
-    try {
-      sqlite.exec(m.sql);
-      sqlite
-        .prepare(`INSERT INTO "schema_migrations" ("name", "applied_at") VALUES (?, ?)`)
-        .run(m.name, new Date().toISOString());
-      sqlite.exec("COMMIT");
-    } catch (err) {
-      sqlite.exec("ROLLBACK");
-      throw new Error(
-        `Migration ${m.name} failed and was rolled back: ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err },
-      );
+  try {
+    for (const m of migrations) {
+      if (applied.has(m.name)) continue;
+      sqlite.exec("BEGIN");
+      try {
+        sqlite.exec(m.sql);
+        const broken = sqlite.prepare("PRAGMA foreign_key_check").all();
+        if (broken.length > 0) throw new Error(`it left ${broken.length} broken foreign key reference(s)`);
+        sqlite
+          .prepare(`INSERT INTO "schema_migrations" ("name", "applied_at") VALUES (?, ?)`)
+          .run(m.name, new Date().toISOString());
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw new Error(
+          `Migration ${m.name} failed and was rolled back: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
+      }
+      ran.push(m.name);
     }
-    ran.push(m.name);
+  } finally {
+    if (fkOn) sqlite.exec("PRAGMA foreign_keys = ON");
   }
   return ran;
 }

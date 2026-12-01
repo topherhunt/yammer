@@ -16,7 +16,7 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql", "0004_turn_created_idx.sql", "0005_user_session_version.sql"];
+    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql", "0004_turn_created_idx.sql", "0005_user_session_version.sql", "0006_password_login.sql"];
     expect(all.map((m) => m.name)).toEqual(names);
 
     expect(applyMigrations(sqlite, all)).toEqual(names);
@@ -75,6 +75,45 @@ describe("applyMigrations", () => {
     const insertPage = `INSERT INTO "web_pages" ("id", "user_id", "url", "title", "content", "fetched_at") VALUES (?, 'u', 'https://x.test', 't', 'c', 'f')`;
     sqlite.prepare(insertPage).run("p1");
     expect(() => sqlite.prepare(insertPage).run("p2")).toThrow(/UNIQUE/);
+  });
+
+  it("keeps every account and the documents that reference it when 0006 rebuilds users, and lets an account have no Google sub", () => {
+    const sqlite = openSqlite(":memory:");
+    const all = readMigrations();
+    applyMigrations(sqlite, all.slice(0, 6));
+    sqlite.exec(`INSERT INTO "users" ("id", "google_sub", "email", "name", "created_at", "settings", "session_version") VALUES ('u', 'g', 'e@x.com', 'n', 'c', '{}', 3)`);
+    sqlite.exec(
+      `INSERT INTO "documents" ("id", "user_id", "name", "created_at", "updated_at", "current_version_id", "undo_stack", "undo_cursor") VALUES ('d', 'u', 'Doc', 'c', 'c', NULL, '[]', 0)`,
+    );
+
+    expect(applyMigrations(sqlite, all)).toEqual(["0006_password_login.sql"]);
+    expect(sqlite.prepare(`SELECT "id", "google_sub", "password_hash", "session_version" FROM "users"`).all()).toEqual([
+      { id: "u", google_sub: "g", password_hash: null, session_version: 3 },
+    ]);
+    expect(sqlite.prepare(`SELECT "id", "user_id" FROM "documents"`).all()).toEqual([{ id: "d", user_id: "u" }]);
+    expect(sqlite.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    // The documents FK still points at users: deleting the account cascades.
+    sqlite.exec(`DELETE FROM "users" WHERE "id" = 'u'`);
+    expect(sqlite.prepare(`SELECT count(*) AS n FROM "documents"`).get()).toEqual({ n: 0 });
+
+    const insertPasswordUser = `INSERT INTO "users" ("id", "password_hash", "email", "name", "created_at", "settings") VALUES (?, 'h', ?, 'n', 'c', '{}')`;
+    sqlite.prepare(insertPasswordUser).run("p1", "Pat@x.com");
+    expect(() => sqlite.prepare(insertPasswordUser).run("p2", "pat@X.com")).toThrow(/UNIQUE/);
+    expect(() =>
+      sqlite.exec(`INSERT INTO "users" ("id", "email", "name", "created_at", "settings") VALUES ('none', 'z@x.com', 'n', 'c', '{}')`),
+    ).toThrow(/CHECK/);
+  });
+
+  it("rolls back a migration that leaves a broken foreign key reference", () => {
+    const sqlite = openSqlite(":memory:");
+    const all = readMigrations();
+    applyMigrations(sqlite, all);
+    const orphan: Migration = {
+      name: "0099_orphan.sql",
+      sql: `INSERT INTO "documents" ("id", "user_id", "name", "created_at", "updated_at", "current_version_id", "undo_stack", "undo_cursor") VALUES ('d', 'nobody', 'Doc', 'c', 'c', NULL, '[]', 0);`,
+    };
+    expect(() => applyMigrations(sqlite, [...all, orphan])).toThrow(/0099_orphan\.sql failed.*broken foreign key/);
+    expect(sqlite.prepare(`SELECT count(*) AS n FROM "documents"`).get()).toEqual({ n: 0 });
   });
 
   it("applies only the migrations added since the last run", () => {

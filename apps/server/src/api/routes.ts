@@ -4,7 +4,7 @@
 // seam app.ts wires.
 
 import { randomUUID } from "node:crypto";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { LlmProvider, SearchProvider } from "@yammer/shared";
@@ -28,6 +28,7 @@ import {
   exchangeCode,
   googleConfigFromEnv,
 } from "../auth/google";
+import { hashPassword, verifyPassword } from "../auth/password";
 import { handleTurn } from "./turn";
 import { buildDiagnostics } from "./diagnostics";
 import { exportDocument } from "./export";
@@ -44,11 +45,26 @@ export interface RouteDeps {
    * URL says http://, which Google rejects, so production sets this; unset, the
    * request's own origin is used (local dev). */
   publicUrl?: string;
-  /** Lowercased emails allowed to sign in; unset, any Google account may. */
+  /** Lowercased emails allowed to sign in (Google or password); unset, anyone may. */
   allowedEmails?: readonly string[];
 }
 
 const OAUTH_STATE_COOKIE = "yammer_oauth_state";
+
+const MAX_AUTH_BODY_BYTES = 16 * 1024;
+
+/** The `{email, password}` of a sign-up or log-in, or why the request is unusable. A
+ * JSON content type is required: a cross-site HTML form cannot send one, so another
+ * site cannot sign a visitor in to an account of its choosing. */
+async function credentials(c: Context): Promise<{ email: string; password: string } | { error: string }> {
+  if (!c.req.header("content-type")?.startsWith("application/json")) return { error: "expected a JSON body" };
+  const body = (await c.req.json().catch(() => null)) as { email?: unknown; password?: unknown } | null;
+  const email = typeof body?.email === "string" ? body.email.trim() : "";
+  const password = body?.password;
+  if (!email.includes("@")) return { error: "Enter an email address." };
+  if (typeof password !== "string" || password === "") return { error: "Enter a password." };
+  return { email, password };
+}
 
 // Generous but bounded: documents/context payloads can be large, but a request
 // body should never exceed a few MB. Caps memory + closes an oversized-body vector.
@@ -107,6 +123,46 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
     setSessionCookie(c, user);
     return c.redirect("/");
+  });
+
+  // -- Email + password (no session required) -----------------------------
+  const authBodyLimit = bodyLimit({
+    maxSize: MAX_AUTH_BODY_BYTES,
+    onError: (c) => c.json({ error: "request body too large" }, 413),
+  });
+  const notAllowed = (email: string) => deps.allowedEmails !== undefined && !deps.allowedEmails.includes(email.toLowerCase());
+
+  // An email already used by any account, Google included, is refused: a second
+  // account under the same address would look like the first with its documents gone.
+  app.post("/auth/signup", authBodyLimit, async (c) => {
+    const creds = await credentials(c);
+    if ("error" in creds) return c.json({ error: creds.error }, 400);
+    if (notAllowed(creds.email)) return c.json({ error: `${creds.email} is not allowed to sign up to Yammer.` }, 403);
+    if (await repos.users.emailInUse(creds.email)) {
+      return c.json({ error: "An account with this email already exists." }, 409);
+    }
+    let user: User;
+    try {
+      user = await repos.users.createWithPassword({ email: creds.email, passwordHash: await hashPassword(creds.password) });
+    } catch (err) {
+      if (isUniqueViolation(err)) return c.json({ error: "An account with this email already exists." }, 409);
+      throw err;
+    }
+    setSessionCookie(c, user);
+    return c.json({ user: publicUser(user) });
+  });
+
+  // One answer for an unknown email and a wrong password.
+  app.post("/auth/login", authBodyLimit, async (c) => {
+    const creds = await credentials(c);
+    if ("error" in creds) return c.json({ error: creds.error }, 400);
+    if (notAllowed(creds.email)) return c.json({ error: `${creds.email} is not allowed to sign in to Yammer.` }, 403);
+    const login = await repos.users.findPasswordLogin(creds.email);
+    if (!login || !(await verifyPassword(creds.password, login.passwordHash))) {
+      return c.json({ error: "Wrong email or password." }, 401);
+    }
+    setSessionCookie(c, login.user);
+    return c.json({ user: publicUser(login.user) });
   });
 
   // Ends every session of the account the cookie belongs to, not just this browser's.

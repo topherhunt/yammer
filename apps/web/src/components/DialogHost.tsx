@@ -6,6 +6,7 @@ import { userClock } from "../util/clock";
 import { cx } from "../util/cx";
 import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
+import { useAccountEmail } from "../account";
 import { ScrollIndicator } from "./ScrollIndicator";
 
 // Modal host for the four dialogs (menu / help / load / history). Fully
@@ -13,16 +14,17 @@ import { ScrollIndicator } from "./ScrollIndicator";
 // native button. Each option maps to exactly one Action dispatched through the
 // reducer -- the same actions the LLM would emit by voice.
 
-const MENU_ITEMS: { label: string; action: Action; qa: string }[] = [
-  { label: "New document", action: { type: "new_document" }, qa: "qa-menu-new" },
-  { label: "Load document", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load" },
-  { label: "Edit history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history" },
-  { label: "Copy document", action: { type: "copy_document" }, qa: "qa-menu-copy" },
-  { label: "Download .md", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md" },
-  { label: "Download .docx", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx" },
-  { label: "Download diagnostic log", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
-  { label: "Settings", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
-  { label: "Help", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
+// `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com).
+const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string }[] = [
+  { label: "New document", icon: "bi-file-earmark-plus", action: { type: "new_document" }, qa: "qa-menu-new" },
+  { label: "Load document", icon: "bi-folder2-open", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load" },
+  { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history" },
+  { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy" },
+  { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md" },
+  { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx" },
+  { label: "Download diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
+  { label: "Settings", icon: "bi-gear", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
+  { label: "Help", icon: "bi-question-circle", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
 ];
 
 const THEMES: { key: Theme; label: string }[] = [
@@ -155,6 +157,7 @@ export function DialogHost() {
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
   const scrollCommand = useAppStore((s) => s.scrollCommand);
+  const accountEmail = useAccountEmail();
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const close = () => api.getState().dispatch({ type: "close_dialog" });
@@ -193,14 +196,20 @@ export function DialogHost() {
   if (openDialog === "menu") {
     return (
       <DialogFrame key="menu" title="Menu" qa="qa-dialog-menu" onClose={close} bodyRef={bodyRef}>
+        {accountEmail && (
+          <p className="qa-menu-account mb-2 truncate text-xs text-gray-500 dark:text-slate-400">
+            Logged in as <span className="font-medium text-gray-700 dark:text-slate-200">{accountEmail}</span>
+          </p>
+        )}
         <div className="flex flex-col gap-1">
           {MENU_ITEMS.map((item) => (
             <button
               key={item.qa}
               type="button"
-              className={cx(item.qa, itemClass)}
+              className={cx(item.qa, itemClass, "flex items-center gap-2.5")}
               onClick={() => dispatch(item.action)}
             >
+              <i className={cx("qa-menu-icon bi", item.icon)} aria-hidden="true" />
               {item.label}
             </button>
           ))}
@@ -295,7 +304,7 @@ export function DialogHost() {
             />
           </label>
 
-          {/* Click-only on purpose: signing back in takes clicks on Google's page, so a misheard voice command must never sign the user out. */}
+          {/* Click-only on purpose: signing back in takes clicks or typing, so a misheard voice command must never sign the user out. */}
           <button
             type="button"
             className="qa-settings-signout btn self-start bg-gray-100 px-3 py-1.5 text-sm text-gray-700 dark:bg-slate-700 dark:text-slate-200"

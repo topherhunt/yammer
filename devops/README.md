@@ -13,7 +13,7 @@ Run every script with `bash devops/<script>.sh` from the repo root. Settings def
 3. **DNS.** Add an A record for the domain pointing at `107.172.63.9`. Caddy fetches the TLS certificate on the first request once DNS resolves.
 4. **Google OAuth.** In the Google Cloud console, add `https://<DOMAIN>/auth/google/callback` as an Authorized redirect URI on the OAuth client (the dev client works; it keeps its localhost URI alongside).
 5. **Provision** (idempotent; safe to rerun after changing config): `bash devops/provision.sh`. It refuses a port or domain another app has registered, and stops if `/opt/node26` is missing.
-6. **Secrets.** `cp devops/production.env.example devops/production.env`, fill in every value, then `bash devops/push-env.sh`. `ALLOWED_EMAILS` is an optional sign-in allowlist: when set, any other Google account gets a 403; blank lets any Google account in.
+6. **Secrets.** `cp devops/production.env.example devops/production.env`, fill in every value, then `bash devops/push-env.sh`. `ALLOWED_EMAILS` is an optional sign-in allowlist: when set, any other email gets a 403 at Google sign-in, password sign-up and password log-in; blank lets anyone in. Password sign-up does not verify the email, so the allowlist only really holds for Google sign-in.
 7. **Deploy:** `bash devops/deploy.sh`.
 8. **Alerts (optional).** At healthchecks.io, add a check with a period of 1 day and a grace time of 2 hours, then put its ping URL in `HEALTHCHECK_URL` in `devops/production.env` and run `bash devops/push-env.sh`. A timer pings it daily at 09:00 UTC (and each deploy pings it) when `https://<DOMAIN>/health` answers, or pings `/fail` when it doesn't. The app pings `/fail` on any server error, with the error in the ping body. healthchecks.io emails when the check goes down, and again when no ping arrives for a day plus grace.
 
@@ -43,4 +43,4 @@ To restore a backup: stop the service, copy the snapshot over `/srv/yammer/data/
 ## Not yet done
 
 - **Backups stay on the box.** Nothing copies them off racknerd1 yet.
-- **No rate limit** (plan.md §16, deploy-hardening). Each account has a $5.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.
+- **No rate limit** (plan.md §16, deploy-hardening). Each account has a $5.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account or password sign-up gets its own, and password log-in has no attempt throttle.

@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Typed so .qa-rainbow can animate it; an unregistered custom property only jumps. */
+@property --qa-hue {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 /* Genuine multi-property, stateful widgets that can't be composed from
    utilities: the fading edit highlight, the mic VAD pulse, the finalize
    radial, and the chat/toast entry animations. Everything else is utility-first. */
@@ -103,6 +110,29 @@
     background-color: rgb(250 204 21 / calc(var(--hl-opacity, 1) * 0.45));
     border-radius: 2px;
     transition: background-color 0.4s linear;
+  }
+
+  /* Pastel color that drifts slowly around the hue wheel (the navbar logo).
+     Animating a registered --qa-hue keeps saturation even; interpolating between
+     color stops would gray out between them. Deeper in light mode for contrast. */
+  .qa-rainbow {
+    color: hsl(var(--qa-hue) 75% 62%);
+    animation: qa-rainbow-hue 20s linear infinite;
+  }
+  .dark .qa-rainbow {
+    color: hsl(var(--qa-hue) 85% 78%);
+  }
+
+  @keyframes qa-rainbow-hue {
+    to {
+      --qa-hue: 360;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qa-rainbow {
+      animation: none;
+    }
   }
 
   /* Mic pulses while the VAD reports speech. */

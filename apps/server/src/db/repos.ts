@@ -4,7 +4,7 @@
 // the API route handlers depend on.
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { createVersion } from "@yammer/core";
 import {
   defaultSettings,
@@ -50,10 +50,12 @@ export function isUniqueViolation(err: unknown): boolean {
   );
 }
 
-/** One `users` row per Google login; owns a JSON `settings` bag. */
+/** One `users` row per account; owns a JSON `settings` bag. The password hash stays
+ * out of it, so only the login route ever handles one (`findPasswordLogin`). */
 export interface User {
   id: string;
-  googleSub: string;
+  /** Null for an account that signs in only with a password. */
+  googleSub: string | null;
   email: string;
   name: string;
   createdAt: string;
@@ -86,6 +88,12 @@ export interface UsersRepo {
     email: string;
     name: string;
   }): Promise<User>;
+  /** A password account; the email must not be in use (see `emailInUse`). */
+  createWithPassword(input: { email: string; passwordHash: string }): Promise<User>;
+  /** Whether any account, Google or password, has this email (ignoring case). */
+  emailInUse(email: string): Promise<boolean>;
+  /** The password account with this email (ignoring case) and its hash, or null. */
+  findPasswordLogin(email: string): Promise<{ user: User; passwordHash: string } | null>;
   /** Invalidate every session the user has (logout). */
   endSessions(id: string): Promise<void>;
 }
@@ -250,6 +258,7 @@ export function createRepos(db: Database): Repos {
       const row: UserRow = {
         id: randomUUID(),
         googleSub: input.googleSub,
+        passwordHash: null,
         email: input.email,
         name: input.name,
         createdAt: new Date().toISOString(),
@@ -258,6 +267,36 @@ export function createRepos(db: Database): Repos {
       };
       const inserted = await db.insert(users).values(row).returning();
       return toUser(inserted[0]!);
+    },
+    async createWithPassword(input) {
+      const row: UserRow = {
+        id: randomUUID(),
+        googleSub: null,
+        passwordHash: input.passwordHash,
+        email: input.email,
+        name: input.email,
+        createdAt: new Date().toISOString(),
+        settings: { ...defaultSettings },
+        sessionVersion: 0,
+      };
+      const inserted = await db.insert(users).values(row).returning();
+      return toUser(inserted[0]!);
+    },
+    async emailInUse(email) {
+      const rows = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = lower(${email})`);
+      return rows.length > 0;
+    },
+    async findPasswordLogin(email) {
+      const rows = await db
+        .select()
+        .from(users)
+        .where(and(sql`lower(${users.email}) = lower(${email})`, isNotNull(users.passwordHash)));
+      const row = rows[0];
+      if (!row) return null;
+      return { user: toUser(row), passwordHash: row.passwordHash! };
     },
     async endSessions(id) {
       await db

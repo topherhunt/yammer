@@ -35,7 +35,7 @@ A web app where a person with severe motor impairment (ALS) can write, edit, AI-
 | Wake word (restart-from-pause) | **Vosk (`vosk-browser`)** (WASM, on-device) | Fully open-source (Apache-2.0), **keyless, no registration**, runs 100% locally in-browser -- no audio leaves the device, no per-use cost, works on iOS/WebKit. ~40MB model (cached); more CPU than a purpose-built spotter but fine for a single pause-time phrase. Enables hands-free "resume listening" without a click. See §7. (Chosen over Picovoice Porcupine specifically to avoid a key/registration.) |
 | Web search (research) | Read-only turn lookups (`web_search`, `read_page`, `list_sources`) over a `SearchProvider` interface; default **Tavily** | The model chains its own searches and reads within a turn, and every page it touches is kept in a permanent per-user library it can search later. Provider-neutral, and we control what enters context. See §8. |
 | Persistence | **SQLite** (built-in `node:sqlite`) + Drizzle ORM + migrations applied at startup | Hosted, multi-user, multi-device sync: every device talks to the one Node process, so a single-file, single-writer database is ample for a handful of users. No database server to run, backups are `sqlite3 .backup` (never a raw copy of a live file), and tests run on real in-memory SQLite. Per-user isolation. Append-only version/event tables fit naturally. |
-| Auth | **Google OAuth** (Sign in with Google) via Auth.js/Lucia-style session | One `users` row per Google login; all documents/history scoped to `userId`. HTTP-only session cookies. |
+| Auth | **Google OAuth** (Sign in with Google), or an **email + password** account (public sign-up from the homepage navbar, no password rules, scrypt hashes) | One `users` row per account; all documents/history scoped to `userId`. HTTP-only session cookies. A password sign-up is refused for an email any account already has; a Google account and a password account are never linked. |
 | Hosting | Self-hosted **Racknerd VPS** behind **Caddy** reverse proxy (see §15) | Node app + WS endpoint, Caddy routes by host and terminates TLS + proxies WebSockets. No Fly/Render. |
 | Tests | **Vitest** (unit/integration) + **Playwright** (E2E) + a small **live-API tier** with cost accounting (§10) | Vitest for the pure core and server handlers; Playwright for browser + voice-mocked flows; a tagged subset hits real APIs and tracks $ per run. |
 
@@ -97,7 +97,7 @@ Multi-user, hosted, SQLite. Every row below except `User` is scoped to a `userId
 
 ### Entities
 
-- **User**: `id`, `googleSub`, `email`, `name`, `createdAt`, and a **`settings` JSONB** column (an open bag so we can add fields without migrations). Known keys so far: `theme` (`'system' | 'light' | 'dark'`, default `'system'` = follow OS/browser), `loadDocSort` (`'name' | 'created' | 'updated'`, default `'updated'`; date sorts are always descending) which persists silently so the Load dialog reopens with the last-used sort even though it has no settings-dialog UI, `activeDocumentId`, `model` config, `sttProvider`, and voice-tuning params (silence threshold, optimistic-send delay).
+- **User**: `id`, `googleSub` and/or `passwordHash` (at least one), `email`, `name`, `createdAt`, and a **`settings` JSONB** column (an open bag so we can add fields without migrations). Known keys so far: `theme` (`'system' | 'light' | 'dark'`, default `'system'` = follow OS/browser), `loadDocSort` (`'name' | 'created' | 'updated'`, default `'updated'`; date sorts are always descending) which persists silently so the Load dialog reopens with the last-used sort even though it has no settings-dialog UI, `activeDocumentId`, `model` config, `sttProvider`, and voice-tuning params (silence threshold, optimistic-send delay).
 - **Document**: `id`, `userId`, `name`, `createdAt`, `updatedAt`, `currentVersionId`.
 - **Version** (append-only event): `id`, `userId`, `documentId`, `seq` (monotonic per doc), `parentVersionId`, `author` (`'user' | 'ai'`), `kind` (`'edit' | 'create' | 'restore' | 'rename'`), `summary` (human-readable, e.g. "Reworded paragraph 3"), `fullText` (the complete document text at this version), `diff` (computed unified/word diff vs parent, for display), `createdAt`, and optional `restoredFromVersionId`.
 - **Turn** (append-only diagnostic + chat log): `id`, `userId`, `documentId`, `createdAt`, `transcript` (raw STT text sent), `sttMeta` (provider, audio seconds, interim-vs-final), `llmModel`, `llmRawResponse` (full JSON the model returned), `actions` (validated Action[] applied), `chatMessage`, `usage` (`{ sttSeconds, sttCost, inTokens, outTokens, cachedTokens, llmCost }`). This single table powers the chat sidebar, the spend meter, and the downloadable diagnostic log -- so those features are byproducts of data we already persist, not extra plumbing.
@@ -111,6 +111,10 @@ The cap (`apps/server/src/spend.ts`) sums the account's turns since midnight UTC
 ### Diagnostic log download
 
 "Download full diagnostic log" (menu click or voice) serializes this document's `Turn` rows (transcript -> raw LLM response -> resulting actions) plus the full `Version` history into a single JSON (and a human-readable rendering) file the user can email for troubleshooting. It's just a query + serialize over the append-only tables.
+
+### Password reset by email (wish list)
+
+Password accounts have no reset yet: a forgotten password means no way back in. Add an emailed, single-use, short-lived reset link that sets a new password and ends the account's other sessions (`endSessions`).
 
 ### Full account export (wish list)
 
@@ -152,7 +156,7 @@ Action types (initial set, extensible):
 - `close_dialog`
 - `set_panel` -- `{ panel: 'chat' | 'document' }` (mobile toggle). Any action that changes the document's text also shows the document, so no edit happens out of sight.
 - `copy_document` -- copies the full document to the clipboard; the edge writes both a plaintext and a rendered-HTML flavor (from TASKS.md).
-- `download_document` -- `{ format: 'md' | 'docx' }`. `.md` is the raw text; `.docx` is converted server-side via `marked` (markdown -> HTML) piped into `html-to-docx` (HTML -> .docx) -- pure JS, no pandoc/system binary, cleanly formatted. Reachable from the menu and by voice.
+- `download_document` -- `{ format: 'md' | 'docx' }`. `.md` is the raw text; `.docx` is built server-side by walking `marked`'s token tree into a `docx` Document (`apps/server/src/api/export.ts`) -- pure JS, no pandoc/system binary, with our own page setup (Letter, 1" margins), styles and paragraph spacing. Reachable from the menu and by voice.
 
 **Meta**
 - `clarify` -- `{ question: string }`. When a command is ambiguous (e.g. "restore that paragraph" with no clear referent), the AI asks rather than guessing. Surfaced as a chat message; no state mutation.
