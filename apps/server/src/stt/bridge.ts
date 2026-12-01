@@ -296,7 +296,10 @@ export function createSttBridge(config: SttBridgeConfig): SttBridge {
         if (!closed) void reportError("Speech-to-text upstream closed unexpectedly", "the socket closed before the session ended");
         closeBoth("server_error");
       });
+      // Closing a still-CONNECTING ws socket emits an error a tick later; once we've
+      // torn down, that error is our own `close()`, not a fault.
       up.onError((err) => {
+        if (closed) return;
         void reportError("Speech-to-text upstream socket error", err);
         send({ type: "error", message: upstreamErrorMessage(err) });
         closeBoth("server_error");

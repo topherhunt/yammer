@@ -424,6 +424,16 @@ describe("createSttBridge -- teardown + protocol", () => {
     expect(vi.mocked(reportError).mock.calls.at(-1)![0]).toBe("Speech-to-text upstream closed unexpectedly");
   });
 
+  it("does not report the error ws emits when a `stop` closes a still-connecting upstream", () => {
+    vi.mocked(reportError).mockClear();
+    const h = harness();
+    h.bridge.onClientMessage(startFrame(), false);
+    h.bridge.onClientMessage(JSON.stringify({ type: "stop" }), false);
+    h.up.emitError(new Error("WebSocket was closed before the connection was established"));
+    expect(h.client.received).toEqual([{ type: "closed", reason: "done" }]);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
   it("closes with server_error on a spontaneous upstream close", () => {
     const h = harness();
     h.bridge.onClientMessage(startFrame(), false);
