@@ -102,9 +102,11 @@ Multi-user, hosted, SQLite. Every row below except `User` is scoped to a `userId
 - **Version** (append-only event): `id`, `userId`, `documentId`, `seq` (monotonic per doc), `parentVersionId`, `author` (`'user' | 'ai'`), `kind` (`'edit' | 'create' | 'restore' | 'rename'`), `summary` (human-readable, e.g. "Reworded paragraph 3"), `fullText` (the complete document text at this version), `diff` (computed unified/word diff vs parent, for display), `createdAt`, and optional `restoredFromVersionId`.
 - **Turn** (append-only diagnostic + chat log): `id`, `userId`, `documentId`, `createdAt`, `transcript` (raw STT text sent), `sttMeta` (provider, audio seconds, interim-vs-final), `llmModel`, `llmRawResponse` (full JSON the model returned), `actions` (validated Action[] applied), `chatMessage`, `usage` (`{ sttSeconds, sttCost, inTokens, outTokens, cachedTokens, llmCost }`). This single table powers the chat sidebar, the spend meter, and the downloadable diagnostic log -- so those features are byproducts of data we already persist, not extra plumbing.
 
-### Spend meter (per document)
+### Spend meter and daily cap
 
-The small gray total at the bottom of the chat sidebar is `SUM(usage)` over the document's `Turn` rows: STT audio-seconds x rate + inference tokens x rate (input/cached/output priced separately per the active model). Computed, not separately tracked. Shown as tokens + estimated USD.
+The small gray footer at the bottom of the chat sidebar shows the document's total, `SUM(usage)` over its `Turn` rows (STT audio-seconds x rate + inference tokens x rate, input/cached/output priced separately per the active model), as tokens + estimated USD, then the account's spend today against its **$1.00 daily cap**. Computed, not separately tracked; the rates live in `packages/core/src/pricing.ts`.
+
+The cap (`apps/server/src/spend.ts`) sums the account's turns since midnight UTC: each successful turn's usage plus one Tavily credit per `web_search`/`read_page` call. Once it is reached, `/api/turn` answers 429 before calling the model and `/api/stt` refuses new sessions with `closed: spend_cap`, until the next UTC day. It is an estimate with known gaps: a failed turn's tokens are not logged, STT audio that never became a turn is not counted, the audio-seconds are client-reported, a session already open keeps transcribing, and a `read_page` served from the library is still counted as a credit.
 
 ### Diagnostic log download
 
@@ -377,7 +379,7 @@ Each phase ends green (tests pass) and demoable.
 - **Latency.** Optimistic STT + fast dev model + streaming thinking-status keep it feeling responsive; measure end-to-end and revisit the single-audio-model question only if latency dominates.
 - **Always-on mic privacy.** Clear listening indicator, spoken mute, and (if needed) local STT so audio never leaves the device.
 - **Model drift / prompt regressions.** The eval set + structured-output validation catch breakage when we swap models.
-- **Runaway API spend in tests/loops.** The live-test cost harness + hard budget cap (§10) and the per-document spend meter (§4) keep real-dollar cost visible and bounded.
+- **Runaway API spend in tests/loops.** The live-test cost harness + hard budget cap (§10), the per-document spend meter and the per-account daily cap (§4) keep real-dollar cost visible and bounded.
 - **Wake-word false triggers / stop-intent misfires.** Distinct multi-syllable wake phrase, cautious stop inference, and instant wake-word recovery so any misfire is cheap to undo.
 
 ---
@@ -387,7 +389,7 @@ Each phase ends green (tests pass) and demoable.
 Deployed to an existing **Racknerd VPS** (ultra-budget), alongside other apps, fronted by **Caddy** as the reverse proxy (host-based routing on a shared IP, automatic TLS). This app is just another Node process: the Hono server serves the built React assets and the API, including the WebSocket STT proxy -- Caddy proxies WebSockets transparently, so no special infra. **No Fly/Render/Vercel.**
 
 - **Database:** a SQLite file on the box (`DATABASE_PATH`), created and migrated by the server at startup. No database server, no managed DB service. Backed up with `VACUUM INTO` nightly and before every deploy's restart, 14 copies kept on the box; a plain copy of the live file can be corrupt.
-- **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client), `SESSION_SECRET` and the `ALLOWED_EMAILS` sign-in allowlist live in `/etc/yammer.env` on the VPS, never in the browser bundle.
+- **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client), `SESSION_SECRET` and the optional `ALLOWED_EMAILS` sign-in allowlist live in `/etc/yammer.env` on the VPS, never in the browser bundle.
 - **Deploy:** `devops/` follows the shared-host pattern of the user's other apps (per-app user, systemd unit, Caddy site file, `/srv/registry` entry). `pnpm build` bundles the server with all its dependencies into one file, so a deploy rsyncs only the bundle, the migrations and the web build; the host runs it with the Node 26 already at `/opt/node26`. Steps and scripts: `devops/README.md`.
 - **Process/ports:** the app binds `127.0.0.1:3141`; Caddy maps the public hostname to it and passes the `/api/stt` WebSocket through. `/health` answers once the process serves and the database responds.
 
@@ -519,10 +521,10 @@ These paths are covered by unit tests through their interfaces (fakes/mocks), bu
 - **Wake-word footprint (Vosk is a stopgap, not ideal).** We chose Vosk (`vosk-browser`) for the wake word because it is open-source and keyless, but its ~40MB model download and general-ASR CPU cost are heavier than we'd like for a task as small as spotting one phrase. Ideally replace it with a **tiny, purpose-built, open-source keyword spotter** (Porcupine-class footprint without the key). Candidates to evaluate: **openWakeWord** (ONNX, custom-trainable, ~few-MB models; browser via `onnxruntime-web`) or a transfer-trained **TensorFlow.js `speech-commands`** model for "Yammer, wake up". Both need a small training/wiring effort, hence deferred; the `WakeWordDetector` interface makes the swap a drop-in.
 
 **Deploy-hardening phase (when the server goes live with real keys):**
-- Per-user rate limiting + a per-user/daily **spend ceiling** checked (sum `turns.usage`) before each external call. The spend meter is display-only today.
+- Per-user rate limiting. (The per-account **daily spend cap** is done; see "Spend meter and daily cap".)
 - Session revocation: sessions are currently a stateless HMAC of `{uid,iat}` valid the full expiry regardless of logout. Add a `sessionVersion` in the user row (or a sessions table) so logout/compromise can revoke; consider a shorter expiry. Relevant for caregiver/shared-device use.
 - Consider a DB trigger/role denying `UPDATE`/`DELETE` on the append-only `versions`/`turns` tables (FKs added now cover referential integrity).
-- **WS `/api/stt` edge hardening:** an Origin allowlist on the upgrade (needs the prod domain), reject unauthenticated sockets before the full handshake + DB lookup (pre-auth DoS surface), and rate-limit upgrades. Plus a rolling **per-user cumulative STT spend ceiling** (today only per-session caps exist, so a looping authenticated client could sustain ongoing cost).
+- **WS `/api/stt` edge hardening:** an Origin allowlist on the upgrade (needs the prod domain), reject unauthenticated sockets before the full handshake + DB lookup (pre-auth DoS surface), and rate-limit upgrades. The daily spend cap only refuses new STT sessions and counts audio only through turns, so a looping authenticated client could still sustain STT cost within its per-session caps.
 - **Single shared mic MediaStream:** the mute-releases-mic privacy fix is done, but capture + VAD (+ Vosk while paused) still open separate `getUserMedia` streams during listening; share one stream. Minor edge: rapid pause->resume can briefly orphan a Vosk stream; pre-ready prebuffer streams a little leading silence (bounded).
 
 **Fixed (was a known correctness gap):** voice-restore now works -- `restore_version`/`restore_fragment` reference the version **seq** (resolved in the reducer), the full version list is surfaced in context so the model can reason about which to restore, and **`read_version { seq }`** loads an older version's full text into context so the model can patch a fragment from it (the vision's "read an older version into context" tool). Follow-up: the live-eval `restore_fragment` case is single-turn and may now (correctly) register the model choosing `read_version` first; tune that case for the two-step flow on the next live run.

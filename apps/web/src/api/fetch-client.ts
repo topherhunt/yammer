@@ -7,6 +7,7 @@ import type {
   TurnOutcome,
   Version,
 } from "@yammer/shared";
+import type { DailySpend } from "@yammer/core";
 import { ApiError } from "./client";
 import type {
   ApiClient,
@@ -21,6 +22,13 @@ import type {
 // this client applies nothing itself -- the store owns the reducer and hands the
 // resulting Version back via persistVersion. Every call carries the session
 // cookie (credentials: "include") and fails explicitly on a non-2xx response.
+
+/** A failed response as an ApiError, carrying the server's `error` text when its body has one. */
+async function apiError(label: string, res: Response): Promise<ApiError> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const detail = typeof body?.error === "string" ? body.error : undefined;
+  return new ApiError(`${label} failed: ${res.status} ${detail ?? res.statusText}`, res.status, detail);
+}
 
 export class FetchApiClient implements ApiClient {
   /** e.g. "https://yammer.example.com" or "" for same-origin. No trailing slash. */
@@ -40,12 +48,7 @@ export class FetchApiClient implements ApiClient {
       credentials: "include",
       ...init,
     });
-    if (!res.ok) {
-      throw new ApiError(
-        `${init?.method ?? "GET"} ${path} failed: ${res.status} ${res.statusText}`,
-        res.status,
-      );
-    }
+    if (!res.ok) throw await apiError(`${init?.method ?? "GET"} ${path}`, res);
     return (await res.json()) as T;
   }
 
@@ -72,9 +75,7 @@ export class FetchApiClient implements ApiClient {
       headers: { "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify(req),
     });
-    if (!res.ok) {
-      throw new ApiError(`POST /api/turn failed: ${res.status} ${res.statusText}`, res.status);
-    }
+    if (!res.ok) throw await apiError("POST /api/turn", res);
     // The server may decline to stream (no SSE content-type) -- fall back to JSON.
     if (!res.body || !(res.headers.get("content-type") ?? "").includes("event-stream")) {
       return (await res.json()) as LlmResult;
@@ -232,5 +233,9 @@ export class FetchApiClient implements ApiClient {
     const query = new URLSearchParams({ sessionId });
     if (documentId) query.set("documentId", documentId);
     return this.requestJson<Record<string, unknown>>(`/api/diagnostics?${query}`);
+  }
+
+  async getSpend(): Promise<DailySpend> {
+    return this.requestJson<DailySpend>("/api/spend");
   }
 }

@@ -4,7 +4,7 @@
 // the API route handlers depend on.
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { createVersion } from "@yammer/core";
 import {
   defaultSettings,
@@ -13,6 +13,7 @@ import {
   type Settings,
   type SortKey,
   type TurnOutcome,
+  type Usage,
   type Version,
 } from "@yammer/shared";
 import {
@@ -139,6 +140,9 @@ export interface TurnsRepo {
   sessionIdsForDocument(userId: string, documentId: string): Promise<string[]>;
   /** All turns of the given sessions, oldest first. */
   listForSessions(userId: string, sessionIds: string[]): Promise<Turn[]>;
+  /** What the turns logged at or after `since` (ISO) consumed: each successful turn's
+   * usage, and the web lookups (web_search, read_page) of every turn, failed ones too. */
+  spendSince(userId: string, since: string): Promise<{ usages: Usage[]; webLookups: number }>;
 }
 
 export interface PromptTextsRepo {
@@ -643,6 +647,20 @@ export function createRepos(db: Database): Repos {
         .from(turns)
         .where(and(eq(turns.userId, userId), inArray(turns.sessionId, sessionIds)))
         .orderBy(asc(turns.createdAt));
+    },
+
+    async spendSince(userId, since) {
+      const rows = await db
+        .select({
+          usage: turns.usage,
+          webLookups: sql<number>`(SELECT count(*) FROM json_each(${turns.lookups}) WHERE json_extract(value, '$.name') IN ('web_search', 'read_page'))`,
+        })
+        .from(turns)
+        .where(and(eq(turns.userId, userId), gte(turns.createdAt, since)));
+      return {
+        usages: rows.flatMap((r) => (r.usage ? [r.usage] : [])),
+        webLookups: rows.reduce((n, r) => n + Number(r.webLookups), 0),
+      };
     },
   };
 

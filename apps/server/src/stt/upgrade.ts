@@ -17,6 +17,7 @@ import {
 } from "./bridge";
 import { getSessionSecret, SESSION_COOKIE, verifySession } from "../auth/session";
 import type { Repos } from "../db/repos";
+import { dailySpend, overCap } from "../spend";
 
 export interface SttUpgradeDeps {
   repos: Repos;
@@ -70,8 +71,8 @@ function wsClientChannel(ws: WebSocket): SttClientChannel {
 /**
  * Attach the STT WebSocket upgrade handler to `server`. Non-/api/stt upgrade
  * attempts are refused at the socket level; /api/stt completes the handshake and
- * then defers entirely to the bridge (which itself refuses unauthenticated or
- * over-cap sessions with a `closed` frame and no upstream).
+ * then defers entirely to the bridge (which itself refuses unauthenticated,
+ * over-spend-cap or over-concurrency sessions with a `closed` frame and no upstream).
  */
 export function attachSttUpgrade(server: ServerType, deps: SttUpgradeDeps): void {
   const wss = new WebSocketServer({ noServer: true });
@@ -88,11 +89,13 @@ export function attachSttUpgrade(server: ServerType, deps: SttUpgradeDeps): void
     }
 
     authenticateUpgrade(deps.repos, req.headers.cookie)
-      .then((userId) => {
+      .then(async (userId) => {
+        const overSpendCap = userId !== null && overCap(await dailySpend(deps.repos, userId));
         wss.handleUpgrade(req, socket, head, (ws) => {
           const bridge = createSttBridge({
             client: wsClientChannel(ws),
             userId,
+            overSpendCap,
             openUpstream: deps.openUpstream,
             limits: deps.limits,
             concurrency: deps.concurrency,
@@ -105,7 +108,7 @@ export function attachSttUpgrade(server: ServerType, deps: SttUpgradeDeps): void
         });
       })
       .catch((err: unknown) => {
-        // authenticateUpgrade can reject: the DB lookup may throw (transient outage)
+        // authenticateUpgrade or the spend lookup can reject: the DB may throw (transient outage)
         // or getSessionSecret() may throw (missing SESSION_SECRET). Without this
         // catch the rejection is unhandled (fatal under strict handlers) and the raw
         // socket is left open, leaking an FD. Destroy it and log; never rethrow.

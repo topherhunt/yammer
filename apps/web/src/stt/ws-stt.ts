@@ -36,6 +36,7 @@ const CLOSE_MESSAGES: Record<Exclude<SttCloseReason, "idle_timeout" | "max_durat
   done: "Speech recognition ended the session.",
   byte_budget: "This listening session used up its audio allowance.",
   unauthenticated: "Speech recognition couldn't confirm you're signed in. Reloading the page should fix it.",
+  spend_cap: "Today's AI spend limit is used up, so listening is off. It resets at midnight UTC.",
   server_error: "Speech recognition hit a problem on the server.",
 };
 
@@ -92,6 +93,8 @@ export class WsSttClient implements SttProvider {
   private readonly maxReconnectAttempts: number;
   private readonly reconnectDelayMs: (attempt: number) => number;
   private reconnectAttempts = 0;
+  /** The server refused the session for a reason a reconnect can't fix (spend_cap). */
+  private refused = false;
   private reconnectHandle: ReturnType<typeof setTimeout> | null = null;
   /** The server announced a routine close (a silent stretch hit its idle timeout,
    * or the session hit its max duration): the coming socket close is not a drop. */
@@ -143,6 +146,7 @@ export class WsSttClient implements SttProvider {
     this.suppressNextFinal = false;
     this.prebuffer = [];
     this.reconnectAttempts = 0;
+    this.refused = false;
     this.recycled = false;
     this.dormant = false;
     this.commitWhenReady = false;
@@ -200,7 +204,7 @@ export class WsSttClient implements SttProvider {
     this.ready = false;
     this.commitWhenReady = false;
     this.sentSamplesSinceCommit = 0; // the next socket is a fresh upstream session
-    if (this.stopping) return; // intentional stop -- never reconnect
+    if (this.stopping || this.refused) return; // intentional stop or refusal -- never reconnect
 
     if (this.recycled) {
       this.recycled = false;
@@ -364,6 +368,7 @@ export class WsSttClient implements SttProvider {
         if (msg.reason === "idle_timeout" || msg.reason === "max_duration") {
           this.recycled = true;
         } else {
+          if (msg.reason === "spend_cap") this.refused = true;
           this.opts.onError?.(CLOSE_MESSAGES[msg.reason]);
         }
         break;

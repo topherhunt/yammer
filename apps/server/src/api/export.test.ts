@@ -19,4 +19,14 @@ describe("exportDocument", () => {
     expect(bytes[0]).toBe(0x50);
     expect(bytes[1]).toBe(0x4b);
   });
+
+  it.each([["empty", ""], ["whitespace-only", "  \n\n "]])(
+    "exports a %s document as a valid .docx",
+    async (_label, text) => {
+      const file = await exportDocument("Blank", text, "docx");
+      const bytes = new Uint8Array(file.body as ArrayBuffer);
+      expect(bytes[0]).toBe(0x50);
+      expect(bytes[1]).toBe(0x4b);
+    },
+  );
 });

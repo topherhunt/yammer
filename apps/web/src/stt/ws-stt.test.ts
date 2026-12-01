@@ -300,6 +300,17 @@ describe("unexpected drop -> reconnect (headline)", () => {
     expect(h.errors.at(-1)).toMatch(/couldn't get it back/i);
   });
 
+  it("surfaces a spend-cap refusal once and does NOT reconnect", async () => {
+    const h = makeClient();
+    h.client.start();
+    h.socket.open();
+    h.socket.server({ type: "closed", reason: "spend_cap" });
+    h.socket.close();
+    await flush();
+    expect(h.socketsCreated).toBe(1);
+    expect(h.errors).toEqual([expect.stringMatching(/spend limit/i)]);
+  });
+
   it("ignores a late close from a socket it already replaced", async () => {
     const h = makeClient();
     h.client.start();

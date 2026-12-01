@@ -7,6 +7,7 @@ import type {
   Version,
 } from "@yammer/shared";
 import { zeroUsage } from "@yammer/shared";
+import type { DailySpend } from "@yammer/core";
 import type {
   ApiClient,
   DocumentPayload,
@@ -57,6 +58,8 @@ export class MockApiClient implements ApiClient {
   nextTurnStatuses: string[] = [];
   /** Total persistVersion attempts (including ones that threw), for retry tests. */
   persistAttempts = 0;
+  /** What getSpend() returns; tests set it to drive the footer. */
+  spend: DailySpend = { todayUsd: 0, capUsd: 1 };
   private readonly persistFailer?: (attempt: number, version: Version) => void;
 
   constructor(config: MockApiConfig = {}) {
@@ -160,5 +163,9 @@ export class MockApiClient implements ApiClient {
   ): Promise<Record<string, unknown>> {
     this.diagnosticsRequests.push({ sessionId, documentId });
     return this.diagnostics ?? { format: "yammer-diagnostics/2", sessions: [], versions: [] };
+  }
+
+  async getSpend(): Promise<DailySpend> {
+    return this.spend;
   }
 }

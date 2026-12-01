@@ -16,7 +16,7 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql"];
+    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql", "0004_turn_created_idx.sql"];
     expect(all.map((m) => m.name)).toEqual(names);
 
     expect(applyMigrations(sqlite, all)).toEqual(names);

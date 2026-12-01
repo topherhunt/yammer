@@ -25,8 +25,8 @@ import {
   parseAction,
   parseLlmResponse,
 } from "@yammer/core";
-import type { Ctx, ReduceResult } from "@yammer/core";
-import type { ApiClient, PersistUndo } from "../api/client";
+import type { Ctx, DailySpend, ReduceResult } from "@yammer/core";
+import { ApiError, type ApiClient, type PersistUndo } from "../api/client";
 import { copyToClipboard, downloadFile, playSfx } from "./browser-effects";
 import { reportClientDebug } from "../util/debug";
 import { userClock } from "../util/clock";
@@ -69,6 +69,8 @@ export interface AppStore {
   app: AppState;
   /** Per-document turn usages; the spend meter sums these. Reset on doc switch. */
   usages: Usage[];
+  /** The account's spend today against its daily cap (server-computed); null until fetched. */
+  dailySpend: DailySpend | null;
   /** True while the mic detects speech (drives the pulse indicator). */
   vadActive: boolean;
   /** Smoothed mic input level, 0..1, updated ~30x/s while listening. Drives the
@@ -148,6 +150,8 @@ export interface AppStore {
   /** Move the insertion cursor from a user click/selection in the editor. Clamped to
    * the current text. This is where the next dictated content goes by default. */
   setCursor: (offset: number) => void;
+  /** Fetch the account's spend today from the server (on mount and after each turn). */
+  refreshSpend: () => Promise<void>;
   /** Resolves when the serial version-persist queue has drained (or paused on a
    * surfaced error). Primarily a test hook -- persistence is fire-and-await in
    * the background, and this lets callers wait for it deterministically. */
@@ -758,6 +762,14 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       queueMicrotask(() => void processTurns());
     }
 
+    async function refreshSpend(): Promise<void> {
+      try {
+        set({ dailySpend: await deps.api.getSpend() });
+      } catch (err) {
+        surfaceError(`Checking today's spend failed: ${errMessage(err)}`);
+      }
+    }
+
     async function processTurns(): Promise<void> {
       try {
         for (;;) {
@@ -922,6 +934,11 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
               result = await deps.api.turn(turnReq);
             }
           } catch (err) {
+            // The daily spend cap: a retry can't succeed, so show the server's reason as is.
+            if (err instanceof ApiError && err.status === 429) {
+              surfaceError(err.detail ?? err.message);
+              return;
+            }
             // Only retry when NOTHING was applied yet -- otherwise a retry would
             // double-apply the message/actions already committed this stream.
             if (!last && !chatStarted && streamedActionEvents === 0) {
@@ -990,12 +1007,15 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       } finally {
         set({ sttPhase: "idle", workingAnchorId: null });
         settle();
+        void refreshSpend();
       }
     }
 
     return {
       app: initialState(deps.initial),
       usages: [],
+      dailySpend: null,
+      refreshSpend,
       vadActive: false,
       micLevel: 0,
       interimTranscript: "",

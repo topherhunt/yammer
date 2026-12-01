@@ -30,7 +30,8 @@ export async function exportDocument(
     };
   }
 
-  const html = await marked.parse(text);
+  // html-to-docx crashes on HTML with no elements, which is what a blank document renders to.
+  const html = (await marked.parse(text)).trim() || "<p></p>";
   const docx = await HTMLtoDOCX(html, null, {});
   const body = await toArrayBuffer(docx);
 

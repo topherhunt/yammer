@@ -100,6 +100,8 @@ export interface SttBridgeConfig {
   client: SttClientChannel;
   /** Authenticated user id, or null for an unauthenticated upgrade (refused). */
   userId: string | null;
+  /** The user's daily spend cap is used up (refused). */
+  overSpendCap: boolean;
   openUpstream: OpenSttUpstream;
   limits: SttLimits;
   concurrency: SttConcurrencyRegistry;
@@ -126,7 +128,7 @@ const INERT_BRIDGE: SttBridge = {
  * down both exactly once with the matching close reason.
  */
 export function createSttBridge(config: SttBridgeConfig): SttBridge {
-  const { client, userId, openUpstream, limits, concurrency } = config;
+  const { client, userId, overSpendCap, openUpstream, limits, concurrency } = config;
 
   let closed = false;
   let acquired = false;
@@ -198,6 +200,10 @@ export function createSttBridge(config: SttBridgeConfig): SttBridge {
   // -- Auth gate: refuse before opening any upstream (no upstream => no spend). ---
   if (userId === null) {
     closeBoth("unauthenticated");
+    return INERT_BRIDGE;
+  }
+  if (overSpendCap) {
+    closeBoth("spend_cap");
     return INERT_BRIDGE;
   }
   // -- Concurrency cap: refuse a user's (N+1)th socket, also before any upstream. -

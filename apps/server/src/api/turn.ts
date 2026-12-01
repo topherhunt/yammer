@@ -17,6 +17,7 @@ import { llmModel } from "../llm-model";
 import type { LookupCall } from "../db/schema";
 import { LOOKUP_TOOLS, type LookupDeps, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
 import { type PendingTurnLog, prepareTurnLog, writeTurnLog } from "./turn-log";
+import { dailySpend, overCap, SPEND_CAP_MESSAGE } from "../spend";
 
 /** The turn's lookups, dated by the user's `clock`, each run appended to `calls` for
  * the turn log. `onRun` fires before each one runs. */
@@ -67,6 +68,10 @@ export async function handleTurn(
       },
       400,
     );
+  }
+
+  if (overCap(await dailySpend(deps.repos, user.id))) {
+    return c.json({ error: SPEND_CAP_MESSAGE }, 429);
   }
 
   const req = parsedBody.data;

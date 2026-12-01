@@ -31,6 +31,7 @@ import { buildDiagnostics } from "./diagnostics";
 import { exportDocument } from "./export";
 import { sanitizeFilename, settingsSchema, sortKeySchema } from "./validation";
 import { debugLog } from "../debug";
+import { dailySpend } from "../spend";
 
 /** Everything the route handlers need, injected so they stay testable. */
 export interface RouteDeps {
@@ -375,6 +376,8 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
 
   // -- LLM turn loop -----------------------------------------------------
   app.post("/api/turn", (c) => handleTurn(c, deps));
+
+  app.get("/api/spend", async (c) => c.json(await dailySpend(deps.repos, requireUser(c).id)));
 
   // -- Client debug bridge -----------------------------------------------
   // Client-side debug events (e.g. the wake-word spotter under VITE_VOSK_DEBUG) POST

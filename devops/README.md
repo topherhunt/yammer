@@ -13,7 +13,7 @@ Run every script with `bash devops/<script>.sh` from the repo root. Settings def
 3. **DNS.** Add an A record for the domain pointing at `107.172.63.9`. Caddy fetches the TLS certificate on the first request once DNS resolves.
 4. **Google OAuth.** In the Google Cloud console, add `https://<DOMAIN>/auth/google/callback` as an Authorized redirect URI on the OAuth client (the dev client works; it keeps its localhost URI alongside).
 5. **Provision** (idempotent; safe to rerun after changing config): `bash devops/provision.sh`. It refuses a port or domain another app has registered, and stops if `/opt/node26` is missing.
-6. **Secrets.** `cp devops/production.env.example devops/production.env`, fill in every value, then `bash devops/push-env.sh`. `ALLOWED_EMAILS` is the sign-in allowlist: any other Google account gets a 403.
+6. **Secrets.** `cp devops/production.env.example devops/production.env`, fill in every value, then `bash devops/push-env.sh`. `ALLOWED_EMAILS` is an optional sign-in allowlist: when set, any other Google account gets a 403; blank lets any Google account in.
 7. **Deploy:** `bash devops/deploy.sh`.
 
 ## Everyday
@@ -43,4 +43,4 @@ To restore a backup: stop the service, copy the snapshot over `/srv/yammer/data/
 
 - **Wake word:** the Vosk model (`apps/web/dist/models/`, ~40MB) isn't deployed, so after a spoken "stop listening" a click resumes, not "Yammer, wake up". To ship it, drop the `--exclude='/apps/web/dist/models/'` line from `deploy.sh`.
 - **Backups stay on the box.** Nothing copies them off racknerd1 yet.
-- **No WebSocket Origin check, rate limit or spend ceiling** (plan.md §16, deploy-hardening).
+- **No WebSocket Origin check or rate limit** (plan.md §16, deploy-hardening). Each account has a $1.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.

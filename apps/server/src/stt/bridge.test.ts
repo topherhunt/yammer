@@ -94,6 +94,7 @@ function audio(n: number): Uint8Array {
 
 interface HarnessOpts {
   userId?: string | null;
+  overSpendCap?: boolean;
   limits?: Partial<SttLimits>;
   concurrency?: SttConcurrencyRegistry;
 }
@@ -112,6 +113,7 @@ function harness(opts: HarnessOpts = {}) {
   const bridge = createSttBridge({
     client: client.channel,
     userId: opts.userId === undefined ? "user-1" : opts.userId,
+    overSpendCap: opts.overSpendCap ?? false,
     openUpstream,
     limits: testLimits(opts.limits),
     concurrency: opts.concurrency ?? createConcurrencyRegistry(testLimits(opts.limits).maxPerUser),
@@ -137,6 +139,17 @@ describe("createSttBridge -- auth gate", () => {
     h.bridge.onClientMessage(audio(100), true);
     expect(h.openedUpstream()).toBe(false);
     expect(h.up.sent).toEqual([]);
+  });
+});
+
+describe("createSttBridge -- spend cap", () => {
+  it("refuses a user over the daily spend cap with closed:spend_cap and opens NO upstream", () => {
+    const h = harness({ overSpendCap: true });
+    expect(h.client.received).toEqual([{ type: "closed", reason: "spend_cap" }]);
+    expect(h.client.isClosed()).toBe(true);
+    h.bridge.onClientMessage(startFrame(), false);
+    h.bridge.onClientMessage(audio(100), true);
+    expect(h.openedUpstream()).toBe(false);
   });
 });
 

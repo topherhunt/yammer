@@ -24,7 +24,7 @@ function stubFetch(routes: Record<string, unknown>) {
     });
     const key = `${method} ${path}`;
     if (!(key in routes)) {
-      return { ok: false, status: 404, statusText: "Not Found" } as Response;
+      return { ok: false, status: 404, statusText: "Not Found", json: async () => ({ error: "not found" }) } as unknown as Response;
     }
     const payload = routes[key];
     return {
@@ -277,7 +277,9 @@ describe("FetchApiClient.persistVersion", () => {
   });
 
   it("throws an ApiError carrying the numeric status on a non-2xx (for 409 branching)", async () => {
-    const fn = vi.fn(async () => ({ ok: false, status: 409, statusText: "Conflict" }) as Response);
+    const fn = vi.fn(
+      async () => ({ ok: false, status: 409, statusText: "Conflict", json: async () => ({ error: "seq conflict" }) }) as unknown as Response,
+    );
     vi.stubGlobal("fetch", fn);
     const version: Version = {
       id: "v1",
@@ -381,5 +383,30 @@ describe("error surfacing", () => {
     stubFetch({}); // every route 404s
     const client = new FetchApiClient(BASE);
     await expect(client.listDocuments("updated")).rejects.toThrow(/failed: 404/);
+  });
+
+  it("carries the server's error text on a refused turn", async () => {
+    const message = "Today's AI spend limit of $1.00 is used up. It resets at midnight UTC.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 429, statusText: "Too Many Requests", json: async () => ({ error: message }) }) as unknown as Response),
+    );
+    const client = new FetchApiClient(BASE);
+    const req = { transcript: "hi", context: emptyContext, turnId: "t1", sessionId: "s1", prevTurnId: null, chatKeep: 0, documentId: null, documentVersionId: null };
+    for (const call of [() => client.turn(req), () => client.turnStreaming(req, { onStatus() {}, onChat() {}, onAction() {} })]) {
+      const err = await call().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(429);
+      expect((err as ApiError).detail).toBe(message);
+    }
+  });
+});
+
+describe("FetchApiClient.getSpend", () => {
+  it("GETs today's spend and cap", async () => {
+    const { calls } = stubFetch({ "GET /api/spend": { todayUsd: 0.25, capUsd: 1 } });
+    const client = new FetchApiClient(BASE);
+    expect(await client.getSpend()).toEqual({ todayUsd: 0.25, capUsd: 1 });
+    expect(calls[0]).toMatchObject({ url: `${BASE}/api/spend`, credentials: "include" });
   });
 });

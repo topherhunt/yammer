@@ -42,6 +42,18 @@ describe("ChatSidebar", () => {
     expect(container.querySelector(".qa-spend-usd")?.textContent).toBe("$0.0001");
   });
 
+  it("shows the account's spend today against its daily cap, red once it is used up", async () => {
+    const { container, store } = renderWithStore(<ChatSidebar />, { initial: { chat: [] } });
+    await act(async () => {});
+    const today = () => container.querySelector(".qa-spend-today");
+    expect(today()?.textContent).toBe("today $0.00 of $1.00");
+    expect(today()?.className).not.toContain("text-red-500");
+
+    act(() => store.setState({ dailySpend: { todayUsd: 1.02, capUsd: 1 } }));
+    expect(today()?.textContent).toBe("today $1.02 of $1.00");
+    expect(today()?.className).toContain("text-red-500");
+  });
+
 });
 
 describe("ChatSidebar scrolling", () => {

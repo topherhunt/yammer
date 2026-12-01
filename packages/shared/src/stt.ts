@@ -95,6 +95,7 @@ export type SttCloseReason =
   | "max_duration"
   | "byte_budget"
   | "unauthenticated"
+  | "spend_cap"
   | "server_error";
 export interface SttClosedMessage {
   type: "closed";

@@ -8,6 +8,7 @@ import type {
   TurnOutcome,
   Version,
 } from "@yammer/shared";
+import type { DailySpend } from "@yammer/core";
 
 // The surface the store's edge needs from the backend. Every method is scoped
 // to the signed-in user server-side. The frontend slice ships the interface and
@@ -50,16 +51,19 @@ export interface PersistUndo {
 
 /**
  * An HTTP failure that carries the numeric status, so the persist queue can
- * branch on 409 (seq-conflict -> reconcile) vs a transient error (retry). Thrown
- * by FetchApiClient on any non-2xx response; MockApiClient conforms by letting
+ * branch on 409 (seq-conflict -> reconcile) vs a transient error (retry), and
+ * the server's own `error` text as `detail` when it sent one. Thrown by
+ * FetchApiClient on any non-2xx response; MockApiClient conforms by letting
  * tests throw errors that carry a `.status`.
  */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly detail: string | undefined;
+  constructor(message: string, status: number, detail?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -109,4 +113,6 @@ export interface ApiClient {
    * diagnostics.ts) for the document's sessions, or just this session with no
    * document open. Parsed, so the store can add its own client section. */
   getDiagnostics(sessionId: string, documentId: string | null): Promise<Record<string, unknown>>;
+  /** GET /api/spend -- the account's estimated spend today against its daily cap. */
+  getSpend(): Promise<DailySpend>;
 }

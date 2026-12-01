@@ -35,13 +35,16 @@ function requireEnv(name: string): string {
 const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT ?? 3141);
 const webRoot = fileURLToPath(new URL("../web/", SERVER_ROOT));
-// Production sits behind Caddy on a shared host: bind to localhost only, build the
-// OAuth callback from the public https URL, and let only the listed accounts in.
+// Production sits behind Caddy on a shared host: bind to localhost only and build the
+// OAuth callback from the public https URL.
 const host = isProd ? requireEnv("HOST") : undefined;
 const publicUrl = isProd ? requireEnv("PUBLIC_URL") : undefined;
-const allowedEmails = isProd
-  ? requireEnv("ALLOWED_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
-  : undefined;
+// Comma-separated sign-in allowlist; unset or blank lets any Google account in.
+const allowedEmailList = (process.env.ALLOWED_EMAILS ?? "")
+  .split(",")
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+const allowedEmails = allowedEmailList.length > 0 ? allowedEmailList : undefined;
 
 const sqlite = openSqlite(requireEnv("DATABASE_PATH"));
 const migrated = applyMigrations(sqlite, readMigrations());

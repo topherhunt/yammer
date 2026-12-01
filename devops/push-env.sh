@@ -4,7 +4,7 @@
 require_host
 SRC="${_config_dir}/production.env"
 [ -f "${SRC}" ] || { echo "ERROR: ${SRC} not found. Copy production.env.example and fill it in." >&2; exit 1; }
-for var in ALLOWED_EMAILS GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET SESSION_SECRET ANTHROPIC_API_KEY OPENAI_API_KEY TAVILY_API_KEY; do
+for var in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET SESSION_SECRET ANTHROPIC_API_KEY OPENAI_API_KEY TAVILY_API_KEY; do
   grep -Eq "^${var}=.+" "${SRC}" || { echo "ERROR: ${var} is empty in ${SRC}." >&2; exit 1; }
 done
 if grep -Eq '^(NODE_ENV|HOST|PORT|DATABASE_PATH|PUBLIC_URL)=' "${SRC}"; then
