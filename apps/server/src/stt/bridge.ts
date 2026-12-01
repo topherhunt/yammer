@@ -19,6 +19,7 @@ import type {
   SttServerMessage,
 } from "@yammer/shared";
 import { sttClientMessageSchema } from "@yammer/shared";
+import { reportError } from "../alerts";
 
 /** The server-side connection to OpenAI realtime transcription. */
 export interface SttUpstream {
@@ -251,6 +252,7 @@ export function createSttBridge(config: SttBridgeConfig): SttBridge {
       interimText = ""; // utterance done -- next utterance's deltas start fresh
       send({ type: "final", text: event.text, seconds });
     } else if (event.kind === "error") {
+      void reportError("Speech-to-text upstream error event", event.message);
       send({ type: "error", message: event.message });
       closeBoth("server_error");
     }
@@ -290,8 +292,12 @@ export function createSttBridge(config: SttBridgeConfig): SttBridge {
       up.onMessage(onUpstreamMessage);
       // An upstream that closes on its own (before our `stop`) is unexpected: our
       // own teardown flips `closed` first, so reaching here means a dropped socket.
-      up.onClose(() => closeBoth("server_error"));
+      up.onClose(() => {
+        if (!closed) void reportError("Speech-to-text upstream closed unexpectedly", "the socket closed before the session ended");
+        closeBoth("server_error");
+      });
       up.onError((err) => {
+        void reportError("Speech-to-text upstream socket error", err);
         send({ type: "error", message: upstreamErrorMessage(err) });
         closeBoth("server_error");
       });

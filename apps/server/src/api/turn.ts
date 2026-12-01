@@ -13,6 +13,7 @@ import { requireUser } from "../auth/session";
 import { buildSystemPrompt, renderUserMessage } from "./prompt";
 import { turnRequestSchema } from "./validation";
 import { debugLog } from "../debug";
+import { reportError } from "../alerts";
 import { llmModel } from "../llm-model";
 import type { LookupCall } from "../db/schema";
 import { LOOKUP_TOOLS, type LookupDeps, MAX_LOOKUPS, lookupStatus, runLookup } from "./lookups";
@@ -116,6 +117,7 @@ export async function handleTurn(
     if (debug) {
       debugLog("turn", { transcript, ms: Date.now() - startedAt, lookups, error: message });
     }
+    void reportError("LLM request failed", err);
     await writeTurnLog(deps.repos, user.id, log, { ok: false, error: message, lookups });
     return c.json({ error: `LLM request failed: ${message}` }, 502);
   }
@@ -201,6 +203,7 @@ function streamTurn(
           if (debug) {
             debugLog("turn", { transcript: log.transcript, ms: Date.now() - startedAt, lookups, error: message });
           }
+          void reportError("LLM request failed", err);
           await writeTurnLog(deps.repos, user.id, log, {
             ok: false,
             error: message,
@@ -239,6 +242,7 @@ function streamTurn(
         });
       } catch (err) {
         // A turn-log write failure: the client must not apply a turn that was not logged.
+        void reportError("Streamed turn failed", err);
         send({ type: "error", message: err instanceof Error ? err.message : String(err) });
       } finally {
         controller.close();

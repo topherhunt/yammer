@@ -10,6 +10,9 @@ import {
   type SttLimits,
   type SttUpstream,
 } from "./bridge";
+import { reportError } from "../alerts";
+
+vi.mock("../alerts", () => ({ reportError: vi.fn(async () => {}) }));
 
 /** A fake OpenAI upstream: records audio sends, lets the test drive open/message/
  *  close/error. Never opens a real socket. */
@@ -401,6 +404,24 @@ describe("createSttBridge -- teardown + protocol", () => {
       { type: "closed", reason: "server_error" },
     ]);
     expect(h.up.isClosed()).toBe(true);
+    expect(reportError).toHaveBeenCalledWith("Speech-to-text upstream socket error", new Error("socket reset"));
+  });
+
+  it("reports an upstream error event and an unexpected upstream close, but not its own teardown", () => {
+    vi.mocked(reportError).mockClear();
+    const h = harness();
+    h.bridge.onClientMessage(startFrame(), false);
+    h.up.emitOpen();
+    h.up.emitMessage('{"type":"error","error":{"message":"invalid api key"}}');
+    expect(h.client.last()).toEqual({ type: "closed", reason: "server_error" });
+    h.up.emitClose();
+    expect(vi.mocked(reportError).mock.calls).toEqual([["Speech-to-text upstream error event", "invalid api key"]]);
+
+    const h2 = harness();
+    h2.bridge.onClientMessage(startFrame(), false);
+    h2.up.emitOpen();
+    h2.up.emitClose();
+    expect(vi.mocked(reportError).mock.calls.at(-1)![0]).toBe("Speech-to-text upstream closed unexpectedly");
   });
 
   it("closes with server_error on a spontaneous upstream close", () => {

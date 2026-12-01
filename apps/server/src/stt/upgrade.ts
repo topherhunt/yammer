@@ -18,6 +18,7 @@ import {
 import { authenticateSession, SESSION_COOKIE } from "../auth/session";
 import type { Repos } from "../db/repos";
 import { dailySpend, overCap } from "../spend";
+import { reportError } from "../alerts";
 
 export interface SttUpgradeDeps {
   repos: Repos;
@@ -111,8 +112,7 @@ export function attachSttUpgrade(server: ServerType, deps: SttUpgradeDeps): void
         // or getSessionSecret() may throw (missing SESSION_SECRET). Without this
         // catch the rejection is unhandled (fatal under strict handlers) and the raw
         // socket is left open, leaking an FD. Destroy it and log; never rethrow.
-        // eslint-disable-next-line no-console
-        console.error("STT upgrade authentication failed:", err);
+        void reportError("STT upgrade authentication failed", err);
         socket.destroy();
       });
   });

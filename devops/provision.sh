@@ -91,9 +91,33 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
+cat > "/etc/systemd/system/${SERVICE_NAME}-healthcheck.service" <<UNIT
+[Unit]
+Description=${SERVICE_NAME} daily healthchecks.io ping
+
+[Service]
+Type=oneshot
+User=${SERVICE_USER}
+Group=${SERVICE_USER}
+# HEALTHCHECK_URL comes from here; blank or missing, the script does nothing.
+EnvironmentFile=${ENV_FILE}
+ExecStart=${NODE_BIN} ${APP_DIR}/apps/server/scripts/healthcheck-ping.mjs https://${DOMAIN}/health
+UNIT
+cat > "/etc/systemd/system/${SERVICE_NAME}-healthcheck.timer" <<UNIT
+[Unit]
+Description=Daily ${SERVICE_NAME} healthchecks.io ping
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service"
-systemctl enable --now "${SERVICE_NAME}-backup.timer"
+systemctl enable --now "${SERVICE_NAME}-backup.timer" "${SERVICE_NAME}-healthcheck.timer"
 
 cat > "/etc/caddy/sites/${SERVICE_NAME}.caddy" <<CADDY
 # ${SERVICE_NAME}: one Node process serves the SPA, API and the /api/stt WebSocket (Caddy proxies upgrades as-is).

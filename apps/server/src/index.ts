@@ -25,6 +25,15 @@ import {
 } from "./stt/bridge";
 import { openOpenAiUpstream } from "./stt/upstream";
 import { attachSttUpgrade } from "./stt/upgrade";
+import { configureAlerts, reportError } from "./alerts";
+
+configureAlerts(process.env.HEALTHCHECK_URL);
+// Node's default for both is to print and exit; this alerts first, then exits (systemd restarts the service).
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, (err) => {
+    void reportError(`Crashed (${event})`, err).then(() => process.exit(1));
+  });
+}
 
 function requireEnv(name: string): string {
   const value = process.env[name];

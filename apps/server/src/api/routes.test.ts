@@ -1,4 +1,4 @@
-import { beforeAll, describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
 import type {
   AppState,
   SearchProvider,
@@ -20,6 +20,9 @@ import {
   llmResult,
   seedUser,
 } from "../test-support";
+import { reportError } from "../alerts";
+
+vi.mock("../alerts", () => ({ reportError: vi.fn(async () => {}) }));
 
 beforeAll(() => {
   process.env.SESSION_SECRET = "test-secret-please-ignore";
@@ -116,6 +119,22 @@ interface DiagnosticsOut {
     }[];
   }[];
 }
+
+describe("error alerts", () => {
+  it("answers an unexpected route error with a plain 500 and reports it", async () => {
+    const { repos } = createTestDb();
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    app.get("/boom", () => {
+      throw new Error("kaboom");
+    });
+
+    const res = await app.request("/boom");
+
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe("Internal Server Error");
+    expect(reportError).toHaveBeenCalledWith("GET /boom failed", new Error("kaboom"));
+  });
+});
 
 describe("auth guard", () => {
   it("rejects unauthenticated access to data routes with 401", async () => {
@@ -436,7 +455,8 @@ describe("POST /api/turn (thin relay)", () => {
     expect(turn.llmRawResponse).toEqual({ junk: true });
   });
 
-  it("returns 502 when the LLM provider throws, and logs the failed turn", async () => {
+  it("returns 502 when the LLM provider throws, logs the failed turn and reports it", async () => {
+    vi.mocked(reportError).mockClear();
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "Doc" });
@@ -450,13 +470,15 @@ describe("POST /api/turn (thin relay)", () => {
     });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toMatch(/LLM request failed/);
+    expect(reportError).toHaveBeenCalledWith("LLM request failed", new Error("FakeLlm has no more canned results."));
     const turn = (await repos.turns.get(user.id, "t1"))!;
     expect(turn.error).toMatch(/no more canned results/);
     expect(turn.actions).toBeNull();
     expect(turn.usage).toBeNull();
   });
 
-  it("sends an error event when a streamed LLM call throws, and logs the failed turn", async () => {
+  it("sends an error event when a streamed LLM call throws, logs the failed turn and reports it", async () => {
+    vi.mocked(reportError).mockClear();
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "Doc" });
@@ -470,6 +492,7 @@ describe("POST /api/turn (thin relay)", () => {
     const events = sseEvents(await res.text());
     expect(events.at(-1)).toEqual({ type: "error", message: "FakeLlm has no more canned results." });
     expect((await repos.turns.get(user.id, "t1"))!.error).toBe("FakeLlm has no more canned results.");
+    expect(reportError).toHaveBeenCalledWith("LLM request failed", new Error("FakeLlm has no more canned results."));
   });
 
   it("offers list_documents, which returns the user's documents with their openings, and logs each call", async () => {

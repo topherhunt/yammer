@@ -396,6 +396,7 @@ Deployed to an existing **Racknerd VPS** (ultra-budget), alongside other apps, f
 - **Secrets:** API keys (Anthropic, OpenAI, Tavily, Google OAuth client), `SESSION_SECRET` and the optional `ALLOWED_EMAILS` sign-in allowlist live in `/etc/yammer.env` on the VPS, never in the browser bundle.
 - **Deploy:** `devops/` follows the shared-host pattern of the user's other apps (per-app user, systemd unit, Caddy site file, `/srv/registry` entry). `pnpm build` bundles the server with all its dependencies into one file, so a deploy rsyncs only the bundle, the migrations and the web build; the host runs it with the Node 26 already at `/opt/node26`. Steps and scripts: `devops/README.md`.
 - **Process/ports:** the app binds `127.0.0.1:3141`; Caddy maps the public hostname to it and passes the `/api/stt` WebSocket through. `/health` answers once the process serves and the database responds.
+- **Alerts:** an optional healthchecks.io check (`HEALTHCHECK_URL`). A daily systemd timer pings it up when the public `/health` answers, and `/fail` when it doesn't. The server pings `/fail` itself on any server error: an unhandled route error, a failed LLM call, a speech-to-text upstream error, or a crash. Browser-side errors don't reach it.
 
 ---
 

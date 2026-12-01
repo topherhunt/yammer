@@ -21,6 +21,7 @@ rsync -az --delete --delay-updates --rsync-path="${RSYNC_PATH}" -e "ssh -p ${SSH
   --include='/apps/' --include='/apps/server/' \
   --include='/apps/server/dist/***' --include='/apps/server/drizzle/***' \
   --include='/apps/server/scripts/' --include='/apps/server/scripts/backup-db.mjs' \
+  --include='/apps/server/scripts/healthcheck-ping.mjs' \
   --include='/apps/web/' --include='/apps/web/dist/***' \
   --exclude='*' \
   "${REPO_ROOT}/" "${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}/"
@@ -49,4 +50,6 @@ if [ "${health_ok}" -ne 1 ]; then
   echo >&2 "ERROR: public health check failed. Inspect: bash devops/status.sh and bash devops/logs.sh"
   exit 1
 fi
+echo "==> Healthcheck ping (marks the healthchecks.io check up)"
+remote_sudo systemctl start "${SERVICE_NAME}-healthcheck.service"
 echo "==> Deployed: https://${DOMAIN}/ at $(date "+%Y-%m-%d %H:%M")"
