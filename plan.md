@@ -156,7 +156,7 @@ Action types (initial set, extensible):
 - `close_dialog`
 - `set_panel` -- `{ panel: 'chat' | 'document' }` (mobile toggle). Any action that changes the document's text also shows the document, so no edit happens out of sight.
 - `copy_document` -- copies the full document to the clipboard; the edge writes both a plaintext and a rendered-HTML flavor (from TASKS.md).
-- `download_document` -- `{ format: 'md' | 'docx' }`. `.md` is the raw text; `.docx` is built server-side by walking `marked`'s token tree into a `docx` Document (`apps/server/src/api/export.ts`) -- pure JS, no pandoc/system binary, with our own page setup (Letter, 1" margins), styles and paragraph spacing. Reachable from the menu and by voice.
+- `download_document` -- `{ format: 'md' | 'docx' }`. Both open with the document's name as an H1 (unless the text already does). `.md` is the text; `.docx` is built server-side by walking `marked`'s token tree into a `docx` Document (`apps/server/src/api/export.ts`) -- pure JS, no pandoc/system binary, with our own page setup (Letter, 1" margins), styles and paragraph spacing. Reachable from the menu and by voice.
 
 **Meta**
 - `clarify` -- `{ question: string }`. When a command is ambiguous (e.g. "restore that paragraph" with no clear referent), the AI asks rather than guessing. Surfaced as a chat message; no state mutation.

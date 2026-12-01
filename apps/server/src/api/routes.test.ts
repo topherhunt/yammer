@@ -1240,7 +1240,7 @@ describe("request body-size limit", () => {
 });
 
 describe("export + diagnostics", () => {
-  it("exports raw markdown with a download disposition", async () => {
+  it("exports the markdown under its title with a download disposition", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
     const doc = await repos.documents.create(user.id, { name: "My Notes" });
@@ -1252,7 +1252,7 @@ describe("export + diagnostics", () => {
       author: "user",
       kind: "edit",
       summary: "wrote",
-      fullText: "# Title\n\nbody text",
+      fullText: "body text",
       diff: [],
       createdAt: new Date().toISOString(),
     });
@@ -1263,7 +1263,7 @@ describe("export + diagnostics", () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toContain("My_Notes.md");
-    expect(await res.text()).toBe("# Title\n\nbody text");
+    expect(await res.text()).toBe("# My Notes\n\nbody text");
   });
 
   it("rebuilds and verifies what the model saw on each turn of the document's sessions", async () => {

@@ -14,14 +14,15 @@ import { ScrollIndicator } from "./ScrollIndicator";
 // native button. Each option maps to exactly one Action dispatched through the
 // reducer -- the same actions the LLM would emit by voice.
 
-// `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com).
-const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string }[] = [
+// `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com). `needsDocument`
+// items are disabled while no document is open.
+const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; needsDocument?: boolean }[] = [
   { label: "New document", icon: "bi-file-earmark-plus", action: { type: "new_document" }, qa: "qa-menu-new" },
   { label: "Load document", icon: "bi-folder2-open", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load" },
-  { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history" },
-  { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy" },
-  { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md" },
-  { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx" },
+  { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history", needsDocument: true },
+  { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy", needsDocument: true },
+  { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md", needsDocument: true },
+  { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx", needsDocument: true },
   { label: "Download diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
   { label: "Settings", icon: "bi-gear", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
   { label: "Help", icon: "bi-question-circle", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
@@ -153,6 +154,7 @@ export function DialogHost() {
   const api = useStoreApi();
   const openDialog = useAppStore((s) => s.app.openDialog);
   const documents = useAppStore((s) => s.app.documents);
+  const hasDocument = useAppStore((s) => s.app.activeDocument !== null);
   const history = useAppStore((s) => s.app.history);
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
@@ -206,7 +208,12 @@ export function DialogHost() {
             <button
               key={item.qa}
               type="button"
-              className={cx(item.qa, itemClass, "flex items-center gap-2.5")}
+              disabled={item.needsDocument && !hasDocument}
+              className={cx(
+                item.qa,
+                itemClass,
+                "flex items-center gap-2.5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:filter-none",
+              )}
               onClick={() => dispatch(item.action)}
             >
               <i className={cx("qa-menu-icon bi", item.icon)} aria-hidden="true" />

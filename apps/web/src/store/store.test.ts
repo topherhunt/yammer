@@ -922,46 +922,58 @@ describe("effect failure surfacing", () => {
   });
 });
 
+/** Capture what downloadFile hands the browser: each file's name and text. */
+async function captureDownload(run: () => Promise<void>) {
+  const blobs: Blob[] = [];
+  (URL as unknown as { createObjectURL: unknown }).createObjectURL = (blob: Blob) => {
+    blobs.push(blob);
+    return "blob:diag";
+  };
+  (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = () => {};
+  const names: string[] = [];
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+  try {
+    await run();
+    const files = await Promise.all(
+      blobs.map(
+        (b) =>
+          new Promise<string>((resolve, reject) => {
+            // jsdom's Blob has no .text(); FileReader is its supported reader.
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsText(b);
+          }),
+      ),
+    );
+    return { names, files };
+  } finally {
+    clickSpy.mockRestore();
+    delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
+    delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
+  }
+}
+
+describe("document download", () => {
+  it("downloads the .md under the document's name as an H1", async () => {
+    const { store } = makeStore({ initial: openDocState });
+    const { names, files } = await captureDownload(async () => {
+      store.getState().dispatch({ type: "download_document", format: "md" });
+      for (let i = 0; i < 4; i++) await flush();
+    });
+    expect(names).toEqual(["Doc.md"]);
+    expect(files).toEqual(["# Doc\n\nthe cat sat"]);
+  });
+});
+
 describe("diagnostic-log download", () => {
   interface DiagnosticsFile {
     sessions: unknown;
     client: { sessionId: string; activeDocumentId: string | null; chat: unknown; unsavedVersions: unknown };
-  }
-
-  /** Capture what downloadFile hands the browser: the file name and its JSON. */
-  async function captureDownload(run: () => Promise<void>) {
-    const blobs: Blob[] = [];
-    (URL as unknown as { createObjectURL: unknown }).createObjectURL = (blob: Blob) => {
-      blobs.push(blob);
-      return "blob:diag";
-    };
-    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = () => {};
-    const names: string[] = [];
-    const clickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(function (this: HTMLAnchorElement) {
-        names.push(this.download);
-      });
-    try {
-      await run();
-      const files = await Promise.all(
-        blobs.map(
-          (b) =>
-            new Promise<DiagnosticsFile>((resolve, reject) => {
-              // jsdom's Blob has no .text(); FileReader is its supported reader.
-              const reader = new FileReader();
-              reader.onload = () => resolve(JSON.parse(String(reader.result)) as DiagnosticsFile);
-              reader.onerror = () => reject(reader.error);
-              reader.readAsText(b);
-            }),
-        ),
-      );
-      return { names, files };
-    } finally {
-      clickSpy.mockRestore();
-      delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
-      delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
-    }
   }
 
   it("downloads the server's log for this session + document, plus the client's chat and unsaved state", async () => {
@@ -974,7 +986,7 @@ describe("diagnostic-log download", () => {
 
     expect(api.diagnosticsRequests).toEqual([{ sessionId: "session-1", documentId: "d1" }]);
     expect(names).toEqual(["Doc-diagnostics.json"]);
-    const file = files[0]!;
+    const file = JSON.parse(files[0]!) as DiagnosticsFile;
     expect(file.sessions).toEqual(serverLog.sessions);
     expect(file.client.sessionId).toBe("session-1");
     expect(file.client.activeDocumentId).toBe("d1");

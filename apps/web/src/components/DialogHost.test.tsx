@@ -175,6 +175,24 @@ describe("DialogHost menu", () => {
     expect(container.querySelector(".qa-menu-help")?.textContent).toBe("Help");
   });
 
+  const DOC_ITEMS = [".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"];
+
+  it("disables the document-only items while no document is open, and clicking one does nothing", () => {
+    const { container, store } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
+    const button = (qa: string) => container.querySelector(qa) as HTMLButtonElement;
+    for (const qa of DOC_ITEMS) expect(button(qa).disabled).toBe(true);
+    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-diagnostics", ".qa-menu-settings", ".qa-menu-help"]) {
+      expect(button(qa).disabled).toBe(false);
+    }
+    fireEvent.click(button(".qa-menu-history"));
+    expect(store.getState().app.openDialog).toBe("menu");
+  });
+
+  it("enables the document-only items once a document is open", () => {
+    const { container } = renderWithStore(<DialogHost />, { initial: { ...withDoc, openDialog: "menu" } });
+    for (const qa of DOC_ITEMS) expect((container.querySelector(qa) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("says which account is logged in, and says nothing when there is no account", () => {
     const signedIn = renderWithStore(
       <AccountContext.Provider value="pat@example.com">

@@ -1,4 +1,4 @@
-// Document export. ".md" is the raw text; ".docx" is built in pure JS (no pandoc, no
+// Document export, opening with the name as an H1. ".md" is the text; ".docx" is built in pure JS (no pandoc, no
 // system binary, plan.md sec 5): marked's token tree is walked into a `docx` Document,
 // so page setup, styles and spacing are ours rather than a converter's defaults.
 
@@ -21,6 +21,7 @@ import {
   type INumberingOptions,
   type ParagraphChild,
 } from "docx";
+import { withTitleHeading } from "@yammer/core";
 import { sanitizeFilename } from "./validation";
 
 export interface ExportedFile {
@@ -38,16 +39,17 @@ export async function exportDocument(
   format: "md" | "docx",
 ): Promise<ExportedFile> {
   const base = sanitizeFilename(name);
+  const titled = withTitleHeading(name, text);
 
   if (format === "md") {
     return {
       filename: `${base}.md`,
       contentType: "text/markdown; charset=utf-8",
-      body: text,
+      body: titled,
     };
   }
 
-  const buffer = await Packer.toBuffer(markdownToDocx(name, text));
+  const buffer = await Packer.toBuffer(markdownToDocx(name, titled));
   const body = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
   return { filename: `${base}.docx`, contentType: DOCX_CONTENT_TYPE, body };
 }

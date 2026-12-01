@@ -23,20 +23,41 @@ function paragraphs(documentXml: string): { text: string; pPr: string; xml: stri
   }));
 }
 
+// The paragraphs after the title heading every export opens with (docxParts names the document "Doc").
+function body(documentXml: string) {
+  const [title, ...rest] = paragraphs(documentXml);
+  expect(title!.text).toBe("Doc");
+  return rest;
+}
+
 describe("exportDocument", () => {
-  it("returns raw markdown verbatim with a sanitized .md filename", async () => {
-    const file = await exportDocument("My Notes!", "# Hi\n\nbody", "md");
+  it("returns the markdown under the document's name as an H1, with a sanitized .md filename", async () => {
+    const file = await exportDocument("My Notes!", "## Hi\n\nbody", "md");
     expect(file.filename).toBe("My_Notes.md");
     expect(file.contentType).toContain("text/markdown");
-    expect(file.body).toBe("# Hi\n\nbody");
+    expect(file.body).toBe("# My Notes!\n\n## Hi\n\nbody");
+  });
+
+  it("adds no title when the text already opens with an H1", async () => {
+    const md = await exportDocument("Plan", "\n# April goals\n\nbody", "md");
+    expect(md.body).toBe("\n# April goals\n\nbody");
+    const { document } = await docxParts("# April goals\n\nbody");
+    expect(paragraphs(document).map((p) => p.text)).toEqual(["April goals", "body"]);
+  });
+
+  it("opens the .docx with the document's name as a Heading 1", async () => {
+    const { document } = await docxParts("body");
+    const [title] = paragraphs(document);
+    expect(title!.text).toBe("Doc");
+    expect(title!.pPr).toContain('<w:pStyle w:val="Heading1"/>');
   });
 
   it("converts markdown into a .docx whose body holds the document's text", async () => {
-    const file = await exportDocument("Report", "# Title\n\nSome **bold** text.", "docx");
+    const file = await exportDocument("Report", "Some **bold** text.", "docx");
     expect(file.filename).toBe("Report.docx");
     expect(file.contentType).toContain("wordprocessingml.document");
-    const { document } = await docxParts("# Title\n\nSome **bold** text.");
-    expect(paragraphs(document).map((p) => p.text)).toEqual(["Title", "Some bold text."]);
+    const { document } = await docxParts("## Section\n\nSome **bold** text.");
+    expect(body(document).map((p) => p.text)).toEqual(["Section", "Some bold text."]);
   });
 
   it("lays out a US Letter page with 1-inch margins, section properties last in the body", async () => {
@@ -51,11 +72,12 @@ describe("exportDocument", () => {
 
   it("puts space after body paragraphs by default", async () => {
     const { document, styles } = await docxParts("One.\n\nTwo.");
+    const bodyParagraphs = body(document);
     const defaults = /<w:pPrDefault>([\s\S]*?)<\/w:pPrDefault>/.exec(styles)![1]!;
     const after = Number(/<w:spacing[^>]*w:after="(\d+)"/.exec(defaults)![1]);
     expect(after).toBeGreaterThanOrEqual(160);
     // Body paragraphs carry no spacing of their own that could override the default.
-    for (const p of paragraphs(document)) expect(p.pPr).not.toContain("w:spacing");
+    for (const p of bodyParagraphs) expect(p.pPr).not.toContain("w:spacing");
   });
 
   it("keeps bold, italic, strikethrough and inline code formatting", async () => {
@@ -69,17 +91,17 @@ describe("exportDocument", () => {
   });
 
   it("styles headings with the built-in Heading styles", async () => {
-    const { document } = await docxParts("# One\n\n## Two\n\n### Three");
-    expect(paragraphs(document).map((p) => /w:pStyle w:val="(\w+)"/.exec(p.pPr)?.[1])).toEqual([
-      "Heading1",
+    const { document } = await docxParts("## Two\n\n### Three\n\n#### Four");
+    expect(body(document).map((p) => /w:pStyle w:val="(\w+)"/.exec(p.pPr)?.[1])).toEqual([
       "Heading2",
       "Heading3",
+      "Heading4",
     ]);
   });
 
   it("numbers ordered lists from their written start and restarts each list", async () => {
     const { document, numbering } = await docxParts("3. c\n4. d\n\nBreak.\n\n1. a\n2. b");
-    const numIds = paragraphs(document)
+    const numIds = body(document)
       .filter((p) => p.pPr.includes("<w:numPr>"))
       .map((p) => /<w:numId w:val="(\d+)"/.exec(p.pPr)![1]);
     expect(numIds).toHaveLength(4);
@@ -91,13 +113,13 @@ describe("exportDocument", () => {
 
   it("nests sublists one level deeper", async () => {
     const { document } = await docxParts("- outer\n  - inner");
-    const levels = paragraphs(document).map((p) => /<w:ilvl w:val="(\d)"/.exec(p.pPr)?.[1]);
+    const levels = body(document).map((p) => /<w:ilvl w:val="(\d)"/.exec(p.pPr)?.[1]);
     expect(levels).toEqual(["0", "1"]);
   });
 
   it("keeps list items close together and leaves the paragraph gap after the list", async () => {
     const { document } = await docxParts("- a\n- b\n  - b1\n  - b2\n- c\n\nAfter.");
-    const after = paragraphs(document).map((p) => /<w:spacing[^>]*w:after="(\d+)"/.exec(p.pPr)?.[1]);
+    const after = body(document).map((p) => /<w:spacing[^>]*w:after="(\d+)"/.exec(p.pPr)?.[1]);
     // a, b, b1, b2 tight; c ends the list and inherits the default gap, like "After." does.
     expect(after).toEqual(["60", "60", "60", "60", undefined, undefined]);
   });
@@ -106,7 +128,7 @@ describe("exportDocument", () => {
     const { document } = await docxParts(
       "```\nline one\nline two\n```\n\n| H1 | H2 |\n| -- | -- |\n| x | y |\n\n---\n\n<div>raw</div>",
     );
-    const texts = paragraphs(document).map((p) => p.text);
+    const texts = body(document).map((p) => p.text);
     expect(texts).toEqual(["line oneline two", "H1", "H2", "x", "y", "", "&lt;div&gt;raw&lt;/div&gt;"]);
     expect(document).toContain("<w:tbl>");
     expect(document).toContain('<w:pStyle w:val="CodeBlock"/>');
@@ -120,14 +142,14 @@ describe("exportDocument", () => {
 
   it("keeps literal characters that markdown would escape in HTML", async () => {
     const { document } = await docxParts("Tom & Jerry <3 \\*stars\\*");
-    expect(paragraphs(document)[0]!.text).toBe("Tom &amp; Jerry &lt;3 *stars*");
+    expect(body(document)[0]!.text).toBe("Tom &amp; Jerry &lt;3 *stars*");
   });
 
   it.each([["empty", ""], ["whitespace-only", "  \n\n "]])(
     "exports a %s document as a valid .docx",
     async (_label, text) => {
       const { document } = await docxParts(text);
-      expect(document).toContain("<w:body>");
+      expect(body(document)).toEqual([]);
     },
   );
 });

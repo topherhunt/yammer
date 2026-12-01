@@ -24,6 +24,7 @@ import {
   commonChatPrefix,
   parseAction,
   parseLlmResponse,
+  withTitleHeading,
 } from "@yammer/core";
 import type { Ctx, DailySpend, ReduceResult } from "@yammer/core";
 import { ApiError, type ApiClient, type PersistUndo } from "../api/client";
@@ -506,7 +507,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       if (!doc || doc.id !== documentId) return;
       const safeName = doc.name.replace(/[^\w.-]+/g, "_") || "document";
       if (format === "md") {
-        downloadFile(`${safeName}.md`, doc.text, "text/markdown");
+        downloadFile(`${safeName}.md`, withTitleHeading(doc.name, doc.text), "text/markdown");
         return;
       }
       const blob = await deps.api.exportDocx(documentId);

@@ -163,7 +163,7 @@ export const copyDocumentAction = z.object({
   // plaintext and a rendered-HTML flavor; the core only carries the text.
 });
 
-// Download the document as a file. ".md" is the raw text; ".docx" is converted
+// Download the document as a file, titled with its name as an H1. ".md" is the text; ".docx" is converted
 // at the edge (marked tokens -> docx, no system binary needed).
 export const downloadDocumentAction = z.object({
   type: z.literal("download_document"),
