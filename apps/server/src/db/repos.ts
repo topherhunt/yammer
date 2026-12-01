@@ -58,6 +58,8 @@ export interface User {
   name: string;
   createdAt: string;
   settings: Settings;
+  /** Signed into every session cookie; only cookies carrying the current one are valid. */
+  sessionVersion: number;
 }
 
 /** One logged LLM request (see the `turns` table in drizzle/0000_init.sql). */
@@ -84,6 +86,8 @@ export interface UsersRepo {
     email: string;
     name: string;
   }): Promise<User>;
+  /** Invalidate every session the user has (logout). */
+  endSessions(id: string): Promise<void>;
 }
 
 /** A document plus the first characters of its current text. */
@@ -194,6 +198,7 @@ function toUser(row: UserRow): User {
     name: row.name,
     createdAt: row.createdAt,
     settings: row.settings,
+    sessionVersion: row.sessionVersion,
   };
 }
 
@@ -249,9 +254,16 @@ export function createRepos(db: Database): Repos {
         name: input.name,
         createdAt: new Date().toISOString(),
         settings: { ...defaultSettings },
+        sessionVersion: 0,
       };
       const inserted = await db.insert(users).values(row).returning();
       return toUser(inserted[0]!);
+    },
+    async endSessions(id) {
+      await db
+        .update(users)
+        .set({ sessionVersion: sql`${users.sessionVersion} + 1` })
+        .where(eq(users.id, id));
     },
   };
 

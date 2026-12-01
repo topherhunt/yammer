@@ -27,7 +27,7 @@ import {
 } from "@yammer/core";
 import type { Ctx, DailySpend, ReduceResult } from "@yammer/core";
 import { ApiError, type ApiClient, type PersistUndo } from "../api/client";
-import { copyToClipboard, downloadFile, playSfx } from "./browser-effects";
+import { copyToClipboard, downloadFile, playSfx, reloadPage } from "./browser-effects";
 import { reportClientDebug } from "../util/debug";
 import { userClock } from "../util/clock";
 
@@ -152,6 +152,9 @@ export interface AppStore {
   setCursor: (offset: number) => void;
   /** Fetch the account's spend today from the server (on mount and after each turn). */
   refreshSpend: () => Promise<void>;
+  /** End this account's sessions and leave the app, refusing (with a surfaced reason)
+   * while a turn is running or an edit is still unsaved. */
+  signOut: () => Promise<void>;
   /** Resolves when the serial version-persist queue has drained (or paused on a
    * surfaced error). Primarily a test hook -- persistence is fire-and-await in
    * the background, and this lets callers wait for it deterministically. */
@@ -186,6 +189,8 @@ export interface StoreDeps {
   /** Delay before re-attempting a persist drain that paused on exhausted retries
    * (ms). Overridable so tests can drop the wait. */
   reDrainDelayMs?: number;
+  /** Runs after a successful sign-out. Defaults to reloading the page, which lands on the sign-in screen. */
+  onSignedOut?: () => void;
 }
 
 export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
@@ -770,6 +775,26 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       }
     }
 
+    async function signOut(): Promise<void> {
+      if (processingTurns || pendingUtterances.length > 0) {
+        surfaceError("Yammer is still working on a request, so you're still signed in. Sign out once it finishes.");
+        return;
+      }
+      kickDrain();
+      await drainPromise;
+      if (persistQueue.length > 0) {
+        surfaceError("Some edits haven't saved yet, so you're still signed in. Sign out once they save.");
+        return;
+      }
+      try {
+        await deps.api.logout();
+      } catch (err) {
+        surfaceError(`Signing out failed: ${errMessage(err)}`);
+        return;
+      }
+      (deps.onSignedOut ?? reloadPage)();
+    }
+
     async function processTurns(): Promise<void> {
       try {
         for (;;) {
@@ -1016,6 +1041,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       usages: [],
       dailySpend: null,
       refreshSpend,
+      signOut,
       vadActive: false,
       micLevel: 0,
       interimTranscript: "",

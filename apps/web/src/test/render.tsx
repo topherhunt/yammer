@@ -11,7 +11,9 @@ import { StoreProvider } from "../store/context";
 // a subtree inside its provider. Returns the store + mocks so tests can drive
 // STT, inspect backend calls, and assert on rendered output.
 
-export function makeTestStore(config: { api?: MockApiConfig; initial?: Partial<AppState> } = {}) {
+export function makeTestStore(
+  config: { api?: MockApiConfig; initial?: Partial<AppState>; onSignedOut?: () => void } = {},
+) {
   const api = new MockApiClient(config.api);
   const stt = new MockStt();
   let n = 0;
@@ -21,6 +23,8 @@ export function makeTestStore(config: { api?: MockApiConfig; initial?: Partial<A
     newId: () => `id-${++n}`,
     now: () => "2026-01-01T00:00:00.000Z",
     initial: config.initial,
+    // Never the real page reload in jsdom.
+    onSignedOut: config.onSignedOut ?? (() => {}),
   });
   return { store, api, stt };
 }

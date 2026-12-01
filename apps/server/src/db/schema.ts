@@ -28,6 +28,7 @@ export const users = sqliteTable("users", {
   name: text("name").notNull(),
   createdAt: text("created_at").notNull(),
   settings: json("settings").notNull().$type<Settings>(),
+  sessionVersion: integer("session_version").notNull().default(0),
 });
 
 export const documents = sqliteTable(

@@ -1,6 +1,8 @@
 // HTTP-only signed session cookies + the middleware that guards every data route.
 // Fails explicitly: a missing SESSION_SECRET throws (never a silent insecure
-// default), and any unverifiable / expired / unknown-user cookie is a hard 401.
+// default), and any unverifiable / expired / unknown-user / logged-out cookie is a
+// hard 401. Logout increments the user's sessionVersion, which ends every cookie
+// signed with an older one.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler, Next } from "hono";
@@ -23,25 +25,26 @@ export function getSessionSecret(): string {
   return secret;
 }
 
-/** Sign `${payloadB64}.${hmac}`; payload carries the user id and issued-at. */
+/** Sign `${payloadB64}.${hmac}`; payload carries the user id, session version and issued-at. */
 export function signSession(
   userId: string,
+  sessionVersion: number,
   secret: string,
   iat: number = Date.now(),
 ): string {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, iat })).toString(
+  const payload = Buffer.from(JSON.stringify({ uid: userId, ver: sessionVersion, iat })).toString(
     "base64url",
   );
   const sig = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 
-/** Verify signature + age; returns the user id or null (never throws on bad input). */
+/** Verify signature + age; returns the signed user id and session version, or null (never throws on bad input). */
 export function verifySession(
   token: string,
   secret: string,
   maxAgeMs: number = MAX_AGE_MS,
-): string | null {
+): { uid: string; ver: number } | null {
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
   const payload = token.slice(0, dot);
@@ -53,21 +56,30 @@ export function verifySession(
   const want = Buffer.from(expected);
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
 
-  let parsed: { uid?: unknown; iat?: unknown };
+  let parsed: { uid?: unknown; ver?: unknown; iat?: unknown };
   try {
     parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
   } catch {
     return null;
   }
-  if (typeof parsed.uid !== "string" || typeof parsed.iat !== "number") {
+  if (typeof parsed.uid !== "string" || typeof parsed.ver !== "number" || typeof parsed.iat !== "number") {
     return null;
   }
   if (Date.now() - parsed.iat > maxAgeMs) return null;
-  return parsed.uid;
+  return { uid: parsed.uid, ver: parsed.ver };
 }
 
-export function setSessionCookie(c: Context, userId: string): void {
-  setCookie(c, SESSION_COOKIE, signSession(userId, getSessionSecret()), {
+/** The user a session cookie belongs to, or null unless it verifies, the user exists and the session was not logged out. */
+export async function authenticateSession(repos: Repos, token: string | null | undefined): Promise<User | null> {
+  if (!token) return null;
+  const session = verifySession(token, getSessionSecret());
+  if (!session) return null;
+  const user = await repos.users.findById(session.uid);
+  return user && user.sessionVersion === session.ver ? user : null;
+}
+
+export function setSessionCookie(c: Context, user: User): void {
+  setCookie(c, SESSION_COOKIE, signSession(user.id, user.sessionVersion, getSessionSecret()), {
     httpOnly: true,
     sameSite: "Lax",
     path: "/",
@@ -83,11 +95,7 @@ export function clearSessionCookie(c: Context): void {
 /** Guards `/api/*`: verifies the cookie and loads the user onto the context. */
 export function sessionMiddleware(repos: Repos): MiddlewareHandler {
   return async (c: Context, next: Next) => {
-    const token = getCookie(c, SESSION_COOKIE);
-    if (!token) return c.json({ error: "unauthorized" }, 401);
-    const uid = verifySession(token, getSessionSecret());
-    if (!uid) return c.json({ error: "unauthorized" }, 401);
-    const user = await repos.users.findById(uid);
+    const user = await authenticateSession(repos, getCookie(c, SESSION_COOKIE));
     if (!user) return c.json({ error: "unauthorized" }, 401);
     c.set("user", user);
     await next();

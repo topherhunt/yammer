@@ -115,4 +115,6 @@ export interface ApiClient {
   getDiagnostics(sessionId: string, documentId: string | null): Promise<Record<string, unknown>>;
   /** GET /api/spend -- the account's estimated spend today against its daily cap. */
   getSpend(): Promise<DailySpend>;
+  /** POST /auth/logout -- ends every session of this account. */
+  logout(): Promise<void>;
 }

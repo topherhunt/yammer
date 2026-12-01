@@ -57,3 +57,8 @@ export function playSfx(sound: SfxSound): void {
     // Audio not available (autoplay policy, headless) -- SFX is non-essential.
   }
 }
+
+export function reloadPage(): void {
+  if (typeof window === "undefined") return;
+  window.location.reload();
+}

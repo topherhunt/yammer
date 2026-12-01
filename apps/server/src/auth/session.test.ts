@@ -4,25 +4,25 @@ import { signSession, verifySession } from "./session";
 const SECRET = "unit-secret";
 
 describe("session cookie signing", () => {
-  it("round-trips a user id through sign/verify", () => {
-    const token = signSession("user-42", SECRET);
-    expect(verifySession(token, SECRET)).toBe("user-42");
+  it("round-trips a user id and session version through sign/verify", () => {
+    const token = signSession("user-42", 3, SECRET);
+    expect(verifySession(token, SECRET)).toEqual({ uid: "user-42", ver: 3 });
   });
 
   it("rejects a token signed with a different secret", () => {
-    const token = signSession("user-42", SECRET);
+    const token = signSession("user-42", 0, SECRET);
     expect(verifySession(token, "other-secret")).toBeNull();
   });
 
   it("rejects a tampered payload", () => {
-    const token = signSession("user-42", SECRET);
+    const token = signSession("user-42", 0, SECRET);
     const [, sig] = token.split(".");
-    const forged = `${Buffer.from(JSON.stringify({ uid: "admin", iat: Date.now() })).toString("base64url")}.${sig}`;
+    const forged = `${Buffer.from(JSON.stringify({ uid: "admin", ver: 0, iat: Date.now() })).toString("base64url")}.${sig}`;
     expect(verifySession(forged, SECRET)).toBeNull();
   });
 
   it("rejects a token older than the max age", () => {
-    const old = signSession("user-42", SECRET, Date.now() - 1000 * 60);
+    const old = signSession("user-42", 0, SECRET, Date.now() - 1000 * 60);
     expect(verifySession(old, SECRET, 1000)).toBeNull();
   });
 

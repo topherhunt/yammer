@@ -16,8 +16,10 @@ import {
   type User,
 } from "../db/repos";
 import {
+  authenticateSession,
   clearSessionCookie,
   requireUser,
+  SESSION_COOKIE,
   sessionMiddleware,
   setSessionCookie,
 } from "../auth/session";
@@ -103,11 +105,14 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     if (!user) user = await repos.users.create(profile);
 
     deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/" });
-    setSessionCookie(c, user.id);
+    setSessionCookie(c, user);
     return c.redirect("/");
   });
 
-  app.post("/auth/logout", (c) => {
+  // Ends every session of the account the cookie belongs to, not just this browser's.
+  app.post("/auth/logout", async (c) => {
+    const user = await authenticateSession(repos, getCookie(c, SESSION_COOKIE));
+    if (user) await repos.users.endSessions(user.id);
     clearSessionCookie(c);
     return c.json({ ok: true });
   });

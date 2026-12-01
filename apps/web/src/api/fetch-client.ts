@@ -238,4 +238,8 @@ export class FetchApiClient implements ApiClient {
   async getSpend(): Promise<DailySpend> {
     return this.requestJson<DailySpend>("/api/spend");
   }
+
+  async logout(): Promise<void> {
+    await this.requestJson<{ ok: true }>("/auth/logout", { method: "POST" });
+  }
 }

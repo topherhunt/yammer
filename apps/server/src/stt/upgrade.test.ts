@@ -69,7 +69,7 @@ describe("attachSttUpgrade -- authentication rejection", () => {
     const destroy = vi.fn();
     const req = {
       url: "/api/stt",
-      headers: { cookie: `${SESSION_COOKIE}=${signSession(uid, SECRET)}` },
+      headers: { cookie: `${SESSION_COOKIE}=${signSession(uid, 0, SECRET)}` },
     };
 
     // Emitting must not throw synchronously, and the rejection must be swallowed.

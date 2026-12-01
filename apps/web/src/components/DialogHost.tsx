@@ -294,6 +294,15 @@ export function DialogHost() {
               onChange={(e) => updateSettings({ chatCompactThreshold: e.target.valueAsNumber })}
             />
           </label>
+
+          {/* Click-only on purpose: signing back in takes clicks on Google's page, so a misheard voice command must never sign the user out. */}
+          <button
+            type="button"
+            className="qa-settings-signout btn self-start bg-gray-100 px-3 py-1.5 text-sm text-gray-700 dark:bg-slate-700 dark:text-slate-200"
+            onClick={() => void api.getState().signOut()}
+          >
+            Sign out
+          </button>
         </div>
       </DialogFrame>
     );

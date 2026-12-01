@@ -40,6 +40,7 @@ function makeStore(
     reDrainDelayMs?: number;
     startCapture?: () => Promise<void>;
     voiceReady?: boolean;
+    onSignedOut?: () => void;
   } = {},
 ) {
   const api = new MockApiClient(config.api);
@@ -59,6 +60,7 @@ function makeStore(
     reDrainDelayMs: config.reDrainDelayMs ?? 10_000_000,
     ...(config.startCapture ? { startCapture: config.startCapture } : {}),
     ...(config.voiceReady !== undefined ? { voiceReady: config.voiceReady } : {}),
+    ...(config.onSignedOut ? { onSignedOut: config.onSignedOut } : {}),
   });
   return { store, api, stt };
 }
@@ -1034,5 +1036,38 @@ describe("diagnostic-log download", () => {
 
     expect(store.getState().app.chat.at(-1)).toMatchObject({ kind: "error" });
     expect(store.getState().lastError).toMatch(/diagnostic log/i);
+  });
+});
+
+describe("signOut", () => {
+  it("saves pending edits, ends the session on the server, then leaves the app", async () => {
+    const onSignedOut = vi.fn();
+    const { store, api } = makeStore({ onSignedOut });
+    store.getState().dispatch({ type: "edit_text", edits: [{ find: "cat", replace: "dog" }] });
+
+    await store.getState().signOut();
+
+    expect(api.persistedVersions.map((v) => v.fullText)).toEqual(["the dog sat"]);
+    expect(api.logouts).toBe(1);
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays signed in and says why when an edit could not be saved", async () => {
+    const onSignedOut = vi.fn();
+    const { store, api } = makeStore({
+      onSignedOut,
+      api: {
+        persistFailer: () => {
+          throw new Error("network down");
+        },
+      },
+    });
+    store.getState().dispatch({ type: "edit_text", edits: [{ find: "cat", replace: "dog" }] });
+
+    await store.getState().signOut();
+
+    expect(api.logouts).toBe(0);
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(store.getState().lastError).toMatch(/haven't saved yet/);
   });
 });

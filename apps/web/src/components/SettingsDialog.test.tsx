@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render } from "@testing-library/react";
 import type { AppState } from "@yammer/shared";
 import { App } from "../App";
@@ -100,5 +100,19 @@ describe("Settings dialog sound-effects control", () => {
     expect(store.getState().app.settings.silenceThresholdMs).toBe(1200);
     await flush();
     expect(api.persistedSettings.at(-1)?.silenceThresholdMs).toBe(1200);
+  });
+});
+
+describe("Settings dialog sign-out", () => {
+  it("ends the session on the server and leaves the app", async () => {
+    const onSignedOut = vi.fn();
+    const { store, api } = makeTestStore({ initial: { ...openDoc, openDialog: "settings" }, onSignedOut });
+    const { container } = render(<App store={store} />);
+
+    fireEvent.click(container.querySelector(".qa-settings-signout") as HTMLButtonElement);
+    await flush();
+
+    expect(api.logouts).toBe(1);
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
   });
 });

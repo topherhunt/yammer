@@ -137,6 +137,50 @@ describe("auth guard", () => {
   });
 });
 
+describe("logout", () => {
+  it("ends the session: the cookie it was sent with gets a 401 afterward, and the response clears it", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    const headers = authHeaders(user.id);
+    expect((await app.request("/api/me", { headers })).status).toBe(200);
+
+    const res = await app.request("/auth/logout", { method: "POST", headers });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toMatch(/yammer_session=;.*Max-Age=0/);
+    expect((await app.request("/api/me", { headers })).status).toBe(401);
+  });
+
+  it("ends the account's sessions on every device, while a session signed after it works", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const other = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    const laptop = authHeaders(user.id);
+    const phone = authHeaders(user.id);
+
+    await app.request("/auth/logout", { method: "POST", headers: laptop });
+
+    expect((await app.request("/api/me", { headers: phone })).status).toBe(401);
+    expect((await app.request("/api/me", { headers: authHeaders(user.id, 1) })).status).toBe(200);
+    expect((await app.request("/api/me", { headers: authHeaders(other.id) })).status).toBe(200);
+  });
+
+  it("only clears the cookie when there is no valid session to end", async () => {
+    const { repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+
+    const res = await app.request("/auth/logout", {
+      method: "POST",
+      headers: { cookie: `yammer_session=${user.id}.forgedsignature` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toMatch(/yammer_session=;.*Max-Age=0/);
+    expect((await app.request("/api/me", { headers: authHeaders(user.id) })).status).toBe(200);
+  });
+});
+
 describe("documents CRUD", () => {
   it("creates, reads, lists, and renames a document for its owner", async () => {
     const { repos } = createTestDb();

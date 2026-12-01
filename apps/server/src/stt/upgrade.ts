@@ -15,7 +15,7 @@ import {
   type SttConcurrencyRegistry,
   type SttLimits,
 } from "./bridge";
-import { getSessionSecret, SESSION_COOKIE, verifySession } from "../auth/session";
+import { authenticateSession, SESSION_COOKIE } from "../auth/session";
 import type { Repos } from "../db/repos";
 import { dailySpend, overCap } from "../spend";
 
@@ -41,20 +41,12 @@ function readCookie(header: string | undefined, name: string): string | null {
   return null;
 }
 
-/**
- * Resolve the authenticated user id for an upgrade request the same way
- * sessionMiddleware does for HTTP: valid signature AND a user that still exists.
- * Returns null (never throws) for any unauthenticated request.
- */
+/** The authenticated user id for an upgrade request, by the same check sessionMiddleware runs for HTTP; null when unauthenticated. */
 async function authenticateUpgrade(
   repos: Repos,
   cookieHeader: string | undefined,
 ): Promise<string | null> {
-  const token = readCookie(cookieHeader, SESSION_COOKIE);
-  if (!token) return null;
-  const uid = verifySession(token, getSessionSecret());
-  if (!uid) return null;
-  const user = await repos.users.findById(uid);
+  const user = await authenticateSession(repos, readCookie(cookieHeader, SESSION_COOKIE));
   return user ? user.id : null;
 }
 

@@ -60,11 +60,11 @@ export async function seedUser(
   });
 }
 
-/** A `cookie` header carrying a valid signed session for `userId`. */
-export function authHeaders(userId: string): Record<string, string> {
+/** A `cookie` header carrying a signed session for `userId` (valid while the user's session version is `sessionVersion`). */
+export function authHeaders(userId: string, sessionVersion = 0): Record<string, string> {
   const secret = process.env.SESSION_SECRET;
   if (!secret) throw new Error("Set SESSION_SECRET before building auth headers.");
-  return { cookie: `${SESSION_COOKIE}=${signSession(userId, secret)}` };
+  return { cookie: `${SESSION_COOKIE}=${signSession(userId, sessionVersion, secret)}` };
 }
 
 /** LlmProvider fake: replays canned results in order (fails loudly when drained). */

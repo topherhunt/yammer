@@ -168,4 +168,11 @@ export class MockApiClient implements ApiClient {
   async getSpend(): Promise<DailySpend> {
     return this.spend;
   }
+
+  /** How many times logout() was called. */
+  logouts = 0;
+
+  async logout(): Promise<void> {
+    this.logouts += 1;
+  }
 }

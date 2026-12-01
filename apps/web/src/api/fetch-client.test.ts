@@ -410,3 +410,11 @@ describe("FetchApiClient.getSpend", () => {
     expect(calls[0]).toMatchObject({ url: `${BASE}/api/spend`, credentials: "include" });
   });
 });
+
+describe("FetchApiClient.logout", () => {
+  it("POSTs to /auth/logout with the session cookie", async () => {
+    const { calls } = stubFetch({ "POST /auth/logout": { ok: true } });
+    await new FetchApiClient(BASE).logout();
+    expect(calls[0]).toMatchObject({ url: `${BASE}/auth/logout`, method: "POST", credentials: "include" });
+  });
+});
