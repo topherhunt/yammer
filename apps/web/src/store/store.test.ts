@@ -338,7 +338,7 @@ describe("submitTranscript turn loop", () => {
   });
 
   it("shows the server's reason for a spend-capped turn without retrying, and refreshes today's spend", async () => {
-    const message = "Today's AI spend limit of $1.00 is used up. It resets at midnight UTC.";
+    const message = "Today's AI spend limit of $5.00 is used up. It resets at midnight UTC.";
     let calls = 0;
     const { store, api } = makeStore({
       api: {
@@ -348,7 +348,7 @@ describe("submitTranscript turn loop", () => {
         },
       },
     });
-    api.spend = { todayUsd: 1.003, capUsd: 1 };
+    api.spend = { todayUsd: 5.003, capUsd: 5 };
 
     await store.getState().submitTranscript("one more thing");
     await flush();
@@ -358,7 +358,7 @@ describe("submitTranscript turn loop", () => {
     expect(state.app.chat.filter((e) => e.kind === "error").map((e) => e.kind === "error" && e.message)).toEqual([
       message,
     ]);
-    expect(state.dailySpend).toEqual({ todayUsd: 1.003, capUsd: 1 });
+    expect(state.dailySpend).toEqual({ todayUsd: 5.003, capUsd: 5 });
   });
 });
 

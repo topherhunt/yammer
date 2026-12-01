@@ -50,7 +50,7 @@ describe("daily spend", () => {
     const spend = (await res.json()) as { todayUsd: number; capUsd: number };
     const oneTurn = 60 * RATES.sttPerSecond + 1000 * RATES.outputPerToken;
     expect(spend.todayUsd).toBeCloseTo(oneTurn + RATES.webLookupPerCall, 10);
-    expect(spend.capUsd).toBe(1);
+    expect(spend.capUsd).toBe(5);
   });
 
   it("starts each day at midnight UTC", async () => {
@@ -67,14 +67,14 @@ describe("daily spend", () => {
   it("refuses a turn with 429 once today's spend reaches the cap, without calling the model", async () => {
     const { repos } = createTestDb();
     const user = await seedUser(repos);
-    // 2M output tokens at $0.50/1M is exactly the $1.00 cap.
-    const llm = new FakeLlm([llmResult([], { usage: { outputTokens: 2_000_000 } })]);
+    // 10M output tokens at $0.50/1M is exactly the $5.00 cap.
+    const llm = new FakeLlm([llmResult([], { usage: { outputTokens: 10_000_000 } })]);
     const app = buildApp({ repos, llm, search: new FakeSearch() });
     expect((await app.request("/api/turn", turnRequest(user.id, "t1"))).status).toBe(200);
 
     const res = await app.request("/api/turn", turnRequest(user.id, "t2"));
     expect(res.status).toBe(429);
-    expect(((await res.json()) as { error: string }).error).toContain("spend limit of $1.00");
+    expect(((await res.json()) as { error: string }).error).toContain("spend limit of $5.00");
     expect(llm.requests).toHaveLength(1);
     expect(await repos.turns.get(user.id, "t2")).toBeNull();
   });

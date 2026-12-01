@@ -386,7 +386,7 @@ describe("error surfacing", () => {
   });
 
   it("carries the server's error text on a refused turn", async () => {
-    const message = "Today's AI spend limit of $1.00 is used up. It resets at midnight UTC.";
+    const message = "Today's AI spend limit of $5.00 is used up. It resets at midnight UTC.";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: false, status: 429, statusText: "Too Many Requests", json: async () => ({ error: message }) }) as unknown as Response),
@@ -404,9 +404,9 @@ describe("error surfacing", () => {
 
 describe("FetchApiClient.getSpend", () => {
   it("GETs today's spend and cap", async () => {
-    const { calls } = stubFetch({ "GET /api/spend": { todayUsd: 0.25, capUsd: 1 } });
+    const { calls } = stubFetch({ "GET /api/spend": { todayUsd: 0.25, capUsd: 5 } });
     const client = new FetchApiClient(BASE);
-    expect(await client.getSpend()).toEqual({ todayUsd: 0.25, capUsd: 1 });
+    expect(await client.getSpend()).toEqual({ todayUsd: 0.25, capUsd: 5 });
     expect(calls[0]).toMatchObject({ url: `${BASE}/api/spend`, credentials: "include" });
   });
 });

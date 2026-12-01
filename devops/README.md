@@ -20,7 +20,7 @@ Run every script with `bash devops/<script>.sh` from the repo root. Settings def
 
 | Command | What it does |
 | --- | --- |
-| `bash devops/deploy.sh` | Typecheck, test and build locally; rsync the working tree's build (committed or not); back up the database; restart; wait for `https://<DOMAIN>/health` |
+| `bash devops/deploy.sh` | Fetch the Vosk wake-word model if missing; typecheck, test and build locally; rsync the working tree's build (committed or not); back up the database; restart; wait for `https://<DOMAIN>/health` |
 | `bash devops/push-env.sh` | Replace `/etc/yammer.env` from `devops/production.env` and restart |
 | `bash devops/restart.sh` | Restart without deploying |
 | `bash devops/logs.sh` | Follow the journal; pass journalctl args to print once instead, e.g. `--since "1 hour ago"` |
@@ -41,6 +41,5 @@ To restore a backup: stop the service, copy the snapshot over `/srv/yammer/data/
 
 ## Not yet done
 
-- **Wake word:** the Vosk model (`apps/web/dist/models/`, ~40MB) isn't deployed, so after a spoken "stop listening" a click resumes, not "Yammer, wake up". To ship it, drop the `--exclude='/apps/web/dist/models/'` line from `deploy.sh`.
 - **Backups stay on the box.** Nothing copies them off racknerd1 yet.
-- **No WebSocket Origin check or rate limit** (plan.md §16, deploy-hardening). Each account has a $1.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.
+- **No WebSocket Origin check or rate limit** (plan.md §16, deploy-hardening). Each account has a $5.00/day spend cap, but with `ALLOWED_EMAILS` blank every new Google account gets its own.

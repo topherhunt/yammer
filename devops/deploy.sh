@@ -5,21 +5,23 @@ require_host
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "==> Local checks + build"
-( cd "${REPO_ROOT}" && pnpm typecheck && pnpm test && pnpm build )
+# The Vosk wake-word model (~40MB, gitignored) ships in the web bundle; a fresh clone has to fetch it first.
+VOSK_MODEL="apps/web/public/models/vosk-model-small-en-us.tar.gz"
+( cd "${REPO_ROOT}" && { [ -f "${VOSK_MODEL}" ] || bash scripts/fetch-vosk-model.sh; } && pnpm typecheck && pnpm test && pnpm build )
+test -f "${REPO_ROOT}/apps/web/dist/models/vosk-model-small-en-us.tar.gz" || { echo "ERROR: the build has no Vosk wake-word model." >&2; exit 1; }
 
 remote_sudo "test -f '${ENV_FILE}'" || { echo "ERROR: ${ENV_FILE} is missing on the host. Run devops/push-env.sh first." >&2; exit 1; }
 
 echo "==> rsync -> ${DEPLOY_HOST}:${APP_DIR}"
 if [ "${DEPLOY_USER}" = root ]; then RSYNC_PATH=rsync; else RSYNC_PATH="sudo rsync"; fi
 # Allow-list: rsync ignores .gitignore, so .env, data/ etc. must never be reachable by an include. The server bundle
-# inlines every dependency, so no node_modules ships. The Vosk wake-word model (apps/web/dist/models/, ~40MB) is left
-# out: without it the pause state needs a click to resume.
+# inlines every dependency, so no node_modules ships.
 rsync -az --delete --delay-updates --rsync-path="${RSYNC_PATH}" -e "ssh -p ${SSH_PORT}" \
   --exclude='.DS_Store' \
   --include='/apps/' --include='/apps/server/' \
   --include='/apps/server/dist/***' --include='/apps/server/drizzle/***' \
   --include='/apps/server/scripts/' --include='/apps/server/scripts/backup-db.mjs' \
-  --include='/apps/web/' --exclude='/apps/web/dist/models/' --include='/apps/web/dist/***' \
+  --include='/apps/web/' --include='/apps/web/dist/***' \
   --exclude='*' \
   "${REPO_ROOT}/" "${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}/"
 

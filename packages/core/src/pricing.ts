@@ -22,7 +22,7 @@ export const RATES = {
 } as const;
 
 /** Each account's ceiling on estimated API spend per UTC day. */
-export const DAILY_SPEND_CAP_USD = 1;
+export const DAILY_SPEND_CAP_USD = 5;
 
 /** GET /api/spend: the account's estimated spend so far this UTC day. */
 export interface DailySpend {

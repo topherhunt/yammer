@@ -104,7 +104,7 @@ Multi-user, hosted, SQLite. Every row below except `User` is scoped to a `userId
 
 ### Spend meter and daily cap
 
-The small gray footer at the bottom of the chat sidebar shows the document's total, `SUM(usage)` over its `Turn` rows (STT audio-seconds x rate + inference tokens x rate, input/cached/output priced separately per the active model), as tokens + estimated USD, then the account's spend today against its **$1.00 daily cap**. Computed, not separately tracked; the rates live in `packages/core/src/pricing.ts`.
+The small gray footer at the bottom of the chat sidebar shows the document's total, `SUM(usage)` over its `Turn` rows (STT audio-seconds x rate + inference tokens x rate, input/cached/output priced separately per the active model), as tokens + estimated USD, then the account's spend today against its **$5.00 daily cap**. Computed, not separately tracked; the rates live in `packages/core/src/pricing.ts`.
 
 The cap (`apps/server/src/spend.ts`) sums the account's turns since midnight UTC: each successful turn's usage plus one Tavily credit per `web_search`/`read_page` call. Once it is reached, `/api/turn` answers 429 before calling the model and `/api/stt` refuses new sessions with `closed: spend_cap`, until the next UTC day. It is an estimate with known gaps: a failed turn's tokens are not logged, STT audio that never became a turn is not counted, the audio-seconds are client-reported, a session already open keeps transcribing, and a `read_page` served from the library is still counted as a credit.
 

@@ -59,7 +59,7 @@ export class MockApiClient implements ApiClient {
   /** Total persistVersion attempts (including ones that threw), for retry tests. */
   persistAttempts = 0;
   /** What getSpend() returns; tests set it to drive the footer. */
-  spend: DailySpend = { todayUsd: 0, capUsd: 1 };
+  spend: DailySpend = { todayUsd: 0, capUsd: 5 };
   private readonly persistFailer?: (attempt: number, version: Version) => void;
 
   constructor(config: MockApiConfig = {}) {
