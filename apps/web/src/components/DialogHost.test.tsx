@@ -166,7 +166,7 @@ describe("DialogHost menu", () => {
   it("leads every menu item with a decorative icon before its label", () => {
     const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
     const items = Array.from(container.querySelectorAll(".qa-dialog-menu .qa-dialog-body button"));
-    expect(items.length).toBe(10);
+    expect(items.length).toBe(11);
     for (const item of items) {
       const icon = item.firstElementChild as HTMLElement;
       expect(icon.classList.contains("qa-menu-icon")).toBe(true);
@@ -190,13 +190,20 @@ describe("DialogHost menu", () => {
     expect(store.getState().app.openDialog).toBeNull();
   });
 
+  it("'Send feedback' swaps the menu for an empty feedback form", () => {
+    const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
+    fireEvent.click(container.querySelector(".qa-menu-feedback") as HTMLButtonElement);
+    expect(container.querySelector(".qa-dialog-menu")).toBeNull();
+    expect((container.querySelector(".qa-dialog-feedback .qa-feedback-message") as HTMLTextAreaElement).value).toBe("");
+  });
+
   const DOC_ITEMS = [".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"];
 
   it("disables the document-only items while no document is open, and clicking one does nothing", () => {
     const { container, store } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
     const button = (qa: string) => container.querySelector(qa) as HTMLButtonElement;
     for (const qa of DOC_ITEMS) expect(button(qa).disabled).toBe(true);
-    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-diagnostics", ".qa-menu-settings", ".qa-menu-help"]) {
+    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-diagnostics", ".qa-menu-settings", ".qa-menu-help", ".qa-menu-feedback"]) {
       expect(button(qa).disabled).toBe(false);
     }
     fireEvent.click(button(".qa-menu-history"));

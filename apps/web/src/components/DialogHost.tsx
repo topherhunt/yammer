@@ -17,18 +17,20 @@ import { COMMANDS_INTRO, CommandList, WakeWordCallout } from "./ThingsToSay";
 
 // `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com). Items that
 // `need` the workspace are disabled on the home page; those that need a document,
-// also while no document is open.
-const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; needs?: "workspace" | "document" }[] = [
+// also while no document is open. The menu is two columns, so items come in related
+// pairs, with labels short enough for half a 320px-wide phone; a `wide` item spans both.
+const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; needs?: "workspace" | "document"; wide?: true }[] = [
   { label: "New document", icon: "bi-file-earmark-plus", action: { type: "new_document" }, qa: "qa-menu-new", needs: "workspace" },
   { label: "Load document", icon: "bi-folder2-open", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load", needs: "workspace" },
   { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history", needs: "document" },
   { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy", needs: "document" },
   { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md", needs: "document" },
   { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx", needs: "document" },
-  { label: "Download diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
   { label: "Settings", icon: "bi-gear", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
   { label: "Help", icon: "bi-question-circle", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
-  { label: "Back to the home page", icon: "bi-house", action: { type: "go_home" }, qa: "qa-menu-home", needs: "workspace" },
+  { label: "Send feedback", icon: "bi-chat-heart", action: { type: "draft_feedback" }, qa: "qa-menu-feedback" },
+  { label: "Diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
+  { label: "Back to the home page", icon: "bi-house", action: { type: "go_home" }, qa: "qa-menu-home", needs: "workspace", wide: true },
 ];
 
 const THEMES: { key: Theme; label: string }[] = [
@@ -208,7 +210,7 @@ export function DialogHost() {
             Logged in as <span className="font-medium text-gray-700 dark:text-slate-200">{account.email}</span>
           </p>
         )}
-        <div className="flex flex-col gap-1">
+        <div className="grid grid-cols-2 gap-1">
           {MENU_ITEMS.map((item) => (
             <button
               key={item.qa}
@@ -217,7 +219,8 @@ export function DialogHost() {
               className={cx(
                 item.qa,
                 itemClass,
-                "flex items-center gap-2.5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:filter-none",
+                item.wide && "col-span-2",
+                "flex items-center gap-2 leading-tight disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:filter-none",
               )}
               onClick={() => dispatch(item.action)}
             >

@@ -83,7 +83,7 @@ function dialogContents(state: AppState, clock: Clock): string {
             .join("\n")
         : "No history yet.";
     case "menu":
-      return "Menu: New document, Load document, Rename, Edit history, Help, Download diagnostic log.";
+      return "Menu: New document, Load document, Edit history, Copy document, Download .md, Download .docx, Settings, Help, Send feedback, Diagnostic log, Back to the home page.";
     case "help":
       return "Help: speak naturally to write, edit, navigate, or research. Say an explicit phrase like \"stop listening\" to pause; say \"Yammer, wake up\" to resume.";
     case "settings":
