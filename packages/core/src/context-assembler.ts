@@ -88,6 +88,11 @@ function dialogContents(state: AppState, clock: Clock): string {
       return "Help: speak naturally to write, edit, navigate, or research. Say an explicit phrase like \"stop listening\" to pause; say \"Yammer, wake up\" to resume.";
     case "settings":
       return `Settings: theme (${state.settings.theme}), sound effects ${state.settings.sfxEnabled ? "on" : "off"}. The user can change these here or by voice.`;
+    case "feedback": {
+      const draft = state.feedback;
+      if (!draft) throw new Error("The feedback dialog is open with no draft.");
+      return `Feedback to the developer, not sent yet: "${draft.message}"\nInclude session log: ${draft.includeSessionLog ? "yes" : "no"}`;
+    }
     case null:
       return "";
   }

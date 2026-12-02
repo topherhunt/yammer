@@ -10,7 +10,7 @@ import { initialState } from "@yammer/shared";
 import { assembleContext, createVersion, formatStamp } from "@yammer/core";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../app";
-import { documents, versions } from "../db/schema";
+import { documents, feedback, versions } from "../db/schema";
 import { ENVELOPE_SCHEMA_TEXT } from "./turn-log";
 import {
   authHeaders,
@@ -20,9 +20,9 @@ import {
   llmResult,
   seedUser,
 } from "../test-support";
-import { reportError } from "../alerts";
+import { reportError, reportFeedback } from "../alerts";
 
-vi.mock("../alerts", () => ({ reportError: vi.fn(async () => {}) }));
+vi.mock("../alerts", () => ({ reportError: vi.fn(async () => {}), reportFeedback: vi.fn(async () => {}) }));
 
 beforeAll(() => {
   process.env.SESSION_SECRET = "test-secret-please-ignore";
@@ -1236,6 +1236,53 @@ describe("request body-size limit", () => {
     // Nothing was persisted.
     const list = await app.request("/api/documents", { headers: authHeaders(user.id) });
     expect(((await list.json()) as { documents: unknown[] }).documents).toHaveLength(0);
+  });
+});
+
+describe("POST /api/feedback", () => {
+  const send = (app: ReturnType<typeof buildApp>, userId: string, body: unknown) =>
+    app.request("/api/feedback", { method: "POST", headers: jsonHeaders(userId), body: JSON.stringify(body) });
+
+  it("stores the message without a log when none was included, and reports that feedback arrived", async () => {
+    const { db, repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+
+    const res = await send(app, user.id, { message: "The mic cuts me off.", sessionId: SESSION, documentId: null, clientLog: null });
+
+    expect(res.status).toBe(200);
+    const rows = await db.select().from(feedback);
+    expect(rows).toEqual([{ id: expect.any(String), userId: user.id, message: "The mic cuts me off.", sessionLog: null, createdAt: expect.any(String) }]);
+    expect(reportFeedback).toHaveBeenCalledWith(rows[0]!.id);
+  });
+
+  it("stores the session's diagnostic log with the browser's part when the user included it", async () => {
+    const { db, repos } = createTestDb();
+    const user = await seedUser(repos);
+    const doc = await repos.documents.create(user.id, { name: "Doc" });
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+
+    const res = await send(app, user.id, { message: "Odd edit.", sessionId: SESSION, documentId: doc.id, clientLog: { chat: ["hi"] } });
+
+    expect(res.status).toBe(200);
+    const [row] = await db.select().from(feedback);
+    const log = JSON.parse(row!.sessionLog!) as { format: string; document: { name: string }; client: unknown };
+    expect(log.format).toBe("yammer-diagnostics/3");
+    expect(log.document.name).toBe("Doc");
+    expect(log.client).toEqual({ chat: ["hi"] });
+  });
+
+  it("refuses an empty message, stores nothing, and sends no alert", async () => {
+    const { db, repos } = createTestDb();
+    const user = await seedUser(repos);
+    const app = buildApp({ repos, llm: new FakeLlm(), search: new FakeSearch() });
+    vi.mocked(reportFeedback).mockClear();
+
+    const res = await send(app, user.id, { message: "   ", sessionId: SESSION, documentId: null, clientLog: null });
+
+    expect(res.status).toBe(400);
+    expect(await db.select().from(feedback)).toEqual([]);
+    expect(reportFeedback).not.toHaveBeenCalled();
   });
 });
 

@@ -89,7 +89,7 @@ export const situationalContextSchema = z.object({
     .nullable(),
   openDialog: z
     .object({
-      kind: z.enum(["menu", "help", "load", "history", "settings"]),
+      kind: z.enum(["menu", "help", "load", "history", "settings", "feedback"]),
       contents: z.string(),
     })
     .nullable(),

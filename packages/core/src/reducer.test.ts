@@ -640,3 +640,61 @@ describe("download_diagnostics", () => {
     expect(effects).toEqual([{ type: "download_diagnostics", documentId: null }]);
   });
 });
+
+describe("feedback", () => {
+  const said = (id: string, text: string): ChatEntry => ({ kind: "user_message", id, at: "2026-07-21T00:00:00.000Z", text });
+  const draft = { message: "The mic cuts me off.", includeSessionLog: false, draftedFor: null };
+
+  it("draft_feedback opens the dialog with an empty draft, then sets only the fields given", () => {
+    const opened = applyAction(initialState(), { type: "draft_feedback" }, makeCtx("user")).state;
+    expect(opened.openDialog).toBe("feedback");
+    expect(opened.feedback).toEqual({ message: "", includeSessionLog: false, draftedFor: null });
+
+    const written = applyAction(opened, { type: "draft_feedback", message: "Too slow." }, makeCtx("user")).state;
+    const ticked = applyAction(written, { type: "draft_feedback", includeSessionLog: true }, makeCtx("user")).state;
+    expect(ticked.feedback).toEqual({ message: "Too slow.", includeSessionLog: true, draftedFor: null });
+  });
+
+  it("an AI draft records the user message it answers", () => {
+    const state = initialState({ chat: [said("u1", "earlier"), said("u2", "tell the developer the mic cuts me off")] });
+    const { feedback } = applyAction(state, { type: "draft_feedback", message: "The mic cuts me off." }, makeCtx("ai")).state;
+    expect(feedback!.draftedFor).toBe("u2");
+  });
+
+  it("send_feedback sends the trimmed draft with the open document, then closes and clears it", () => {
+    const state = docState("x", { openDialog: "feedback", feedback: { ...draft, message: "  The mic cuts me off. ", includeSessionLog: true } });
+    const result = applyAction(state, { type: "send_feedback" }, makeCtx("user"));
+    expect(result.error).toBeUndefined();
+    expect(result.state.openDialog).toBeNull();
+    expect(result.state.feedback).toBeNull();
+    expect(result.effects).toEqual([{ type: "send_feedback", message: "The mic cuts me off.", includeSessionLog: true, documentId: "doc1" }]);
+  });
+
+  it("the AI can't send a draft in the same turn it wrote it, even when the turn drafts and sends", () => {
+    const state = initialState({ chat: [said("u1", "tell the developer the mic cuts me off and send it")] });
+    const result = applyActions(state, [{ type: "draft_feedback", message: "The mic cuts me off." }, { type: "send_feedback" }], makeCtx("ai"));
+    expect(result.actionErrors[0]).toBeNull();
+    expect(result.actionErrors[1]).toMatch(/say "send it"/);
+    expect(effectTypes(result.effects)).not.toContain("send_feedback");
+    expect(result.state.feedback!.message).toBe("The mic cuts me off.");
+    expect(result.state.openDialog).toBe("feedback");
+  });
+
+  it("the AI can send once the user has spoken again after the draft", () => {
+    const drafted = applyAction(initialState({ chat: [said("u1", "tell the developer the mic cuts me off")] }), { type: "draft_feedback", message: "The mic cuts me off." }, makeCtx("ai")).state;
+    const confirmed = { ...drafted, chat: [...drafted.chat, said("u2", "send it")] };
+    const { effects, error } = applyAction(confirmed, { type: "send_feedback" }, makeCtx("ai"));
+    expect(error).toBeUndefined();
+    expect(effectTypes(effects)).toEqual(["send_feedback"]);
+  });
+
+  it("refuses to send an empty draft, or with the dialog closed", () => {
+    const empty = applyAction(initialState({ openDialog: "feedback", feedback: { ...draft, message: "  " } }), { type: "send_feedback" }, makeCtx("user"));
+    expect(empty.error).toMatch(/empty/);
+    expect(empty.state.openDialog).toBe("feedback");
+
+    const closed = applyAction(initialState({ feedback: draft }), { type: "send_feedback" }, makeCtx("user"));
+    expect(closed.error).toMatch(/isn't open/);
+    expect(effectTypes(closed.effects)).not.toContain("send_feedback");
+  });
+});

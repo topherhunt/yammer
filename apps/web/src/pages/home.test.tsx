@@ -79,6 +79,23 @@ describe("home page", () => {
     expect(container.querySelector(".qa-home-page .qa-dialog-settings .qa-settings-signout")).not.toBeNull();
   });
 
+  it("the footer's Send feedback link opens an empty feedback form, and sending says so", async () => {
+    const { store, api } = makeTestStore({ screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    fireEvent.click(container.querySelector(".qa-home-page .qa-footer-feedback") as HTMLButtonElement);
+    const message = container.querySelector(".qa-home-page .qa-dialog-feedback .qa-feedback-message") as HTMLTextAreaElement;
+    expect(message.value).toBe("");
+    expect((container.querySelector(".qa-feedback-log") as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.change(message, { target: { value: "Works great." } });
+    fireEvent.click(container.querySelector(".qa-feedback-send") as HTMLButtonElement);
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+
+    expect(api.feedbackSent.map((f) => f.message)).toEqual(["Works great."]);
+    expect(container.querySelector(".qa-home-page .qa-notice")?.textContent).toMatch(/sent/i);
+  });
+
   it("shows the signed-in account's name in the nav, and nothing without an account", () => {
     const { store } = makeTestStore({ screen: "home" });
     const signedIn = render(

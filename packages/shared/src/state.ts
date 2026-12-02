@@ -6,7 +6,7 @@ import { z } from "zod";
 
 export type Theme = "system" | "light" | "dark";
 export type SortKey = "name" | "created" | "updated";
-export type DialogKind = "menu" | "help" | "load" | "history" | "settings";
+export type DialogKind = "menu" | "help" | "load" | "history" | "settings" | "feedback";
 export type Panel = "chat" | "document";
 export type ListeningState = "listening" | "paused" | "muted";
 export type Author = "user" | "ai";
@@ -186,6 +186,17 @@ export interface AppState {
   chatSummarizedCount: number;
 
   settings: Settings;
+  /** The feedback report being written in the feedback dialog, kept until sent. */
+  feedback: FeedbackDraft | null;
+}
+
+export interface FeedbackDraft {
+  message: string;
+  includeSessionLog: boolean;
+  /** The user message the AI drafted this in reply to (null when the user wrote it).
+   * The AI may not send a draft in reply to the same message, so the user always
+   * sees it before it goes. */
+  draftedFor: string | null;
 }
 
 /** Sounds the UI plays; requested by the reducer, produced at the edge. */
@@ -226,7 +237,8 @@ export type Effect =
   | { type: "play_sfx"; sound: SfxSound }
   | { type: "persist_settings"; settings: Settings }
   // null = no document open: the log covers just this session's turns.
-  | { type: "download_diagnostics"; documentId: string | null };
+  | { type: "download_diagnostics"; documentId: string | null }
+  | { type: "send_feedback"; message: string; includeSessionLog: boolean; documentId: string | null };
 
 /** The transcripts of the follow-up turns a continue_turn effect runs, by reason
  * (shared so the live eval sends exactly what the app sends). */
@@ -274,6 +286,7 @@ export function initialState(overrides: Partial<AppState> = {}): AppState {
     chatSummary: "",
     chatSummarizedCount: 0,
     settings: { ...defaultSettings },
+    feedback: null,
     ...overrides,
   };
 }

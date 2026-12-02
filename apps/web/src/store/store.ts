@@ -102,6 +102,8 @@ export interface AppStore {
    * to accept a start. An early tap before this is true is queued, not lost. */
   voiceReady: boolean;
   lastError: string | null;
+  /** A short status shown as a toast on either screen (feedback sending/sent/failed). */
+  notice: string | null;
   scrollCommand: ScrollCommand | null;
 
   /** The home page's enter button: show the workspace and start listening. Must
@@ -518,29 +520,57 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       downloadFile(`${safeName}.docx`, blob, blob.type);
     }
 
-    async function handleDiagnostics(documentId: string | null): Promise<void> {
-      // Commit and save everything first, so the server's log covers this moment.
+    /** The diagnostic log's browser part: the whole chat as displayed (errors and
+     * status lines included) and anything not yet saved. Commits and saves
+     * everything first, so the server's part covers this moment too. */
+    async function clientLog(): Promise<Record<string, unknown>> {
       await turnSettled;
       await outcomeSent;
       flushKeyboardEdit();
       await drainPromise;
+      const app = get().app;
+      return {
+        sessionId,
+        activeDocumentId: app.activeDocument ? app.activeDocument.id : null,
+        cursor: app.cursor,
+        chat: app.chat,
+        unsavedVersions: persistQueue.map((item) => item.version),
+      };
+    }
+
+    async function handleDiagnostics(documentId: string | null): Promise<void> {
+      const client = await clientLog();
       const serverLog = await deps.api.getDiagnostics(sessionId, documentId);
       const app = get().app;
-      const log = {
-        ...serverLog,
-        // What only the browser knows: the whole chat as displayed (errors and
-        // status lines included) and anything not yet saved.
-        client: {
-          sessionId,
-          activeDocumentId: app.activeDocument ? app.activeDocument.id : null,
-          cursor: app.cursor,
-          chat: app.chat,
-          unsavedVersions: persistQueue.map((item) => item.version),
-        },
-      };
+      const log = { ...serverLog, client };
       const doc = app.activeDocument;
       const base = doc ? doc.name.replace(/[^\w.-]+/g, "_") || "document" : "session";
       downloadFile(`${base}-diagnostics.json`, JSON.stringify(log, null, 2), "application/json");
+    }
+
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    function showNotice(text: string, forMs?: number): void {
+      clearTimeout(noticeTimer);
+      set({ notice: text });
+      if (forMs !== undefined) noticeTimer = setTimeout(() => set({ notice: null }), forMs);
+    }
+
+    async function handleFeedback(effect: Extract<Effect, { type: "send_feedback" }>): Promise<void> {
+      showNotice("Sending your feedback…");
+      try {
+        await deps.api.sendFeedback({
+          message: effect.message,
+          sessionId,
+          documentId: effect.documentId,
+          clientLog: effect.includeSessionLog ? await clientLog() : null,
+        });
+      } catch (err) {
+        // Put the words back, so a voice user doesn't have to dictate them again.
+        get().dispatch({ type: "draft_feedback", message: effect.message, includeSessionLog: effect.includeSessionLog });
+        showNotice("Your feedback didn't send. It's back in the form to try again.", 8000);
+        throw err;
+      }
+      showNotice("Feedback sent. Thank you!", 5000);
     }
 
     function applyListening(state: AppState["listening"]): void {
@@ -636,6 +666,9 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
             runGuarded("Downloading the diagnostic log", () =>
               handleDiagnostics(effect.documentId),
             );
+            break;
+          case "send_feedback":
+            runGuarded("Sending feedback", () => handleFeedback(effect));
             break;
         }
       }
@@ -1077,6 +1110,7 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       screen: deps.screen ?? "home",
       voiceReady: deps.voiceReady ?? true,
       lastError: null,
+      notice: null,
       scrollCommand: null,
 
       enterWorkspace() {

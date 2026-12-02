@@ -12,6 +12,7 @@ import { ApiError } from "./client";
 import type {
   ApiClient,
   DocumentPayload,
+  FeedbackRequest,
   PersistUndo,
   TurnRequest,
   TurnStreamCallbacks,
@@ -233,6 +234,10 @@ export class FetchApiClient implements ApiClient {
     const query = new URLSearchParams({ sessionId });
     if (documentId) query.set("documentId", documentId);
     return this.requestJson<Record<string, unknown>>(`/api/diagnostics?${query}`);
+  }
+
+  async sendFeedback(req: FeedbackRequest): Promise<void> {
+    await this.requestJson("/api/feedback", this.jsonInit("POST", req));
   }
 
   async getSpend(): Promise<DailySpend> {

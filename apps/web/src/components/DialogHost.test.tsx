@@ -303,3 +303,45 @@ describe("DialogHost accessibility", () => {
     expect(document.activeElement).toBe(trigger);
   });
 });
+
+describe("DialogHost feedback dialog", () => {
+  const draft = (message: string, includeSessionLog = false) => ({
+    openDialog: "feedback" as const,
+    feedback: { message, includeSessionLog, draftedFor: null },
+  });
+
+  it("shows the draft and the log choice, and typing and ticking update the draft", () => {
+    const { container, store } = renderWithStore(<DialogHost />, { initial: draft("The mic") });
+    const message = container.querySelector(".qa-dialog-feedback .qa-feedback-message") as HTMLTextAreaElement;
+    const log = container.querySelector(".qa-dialog-feedback .qa-feedback-log") as HTMLInputElement;
+    expect(message.value).toBe("The mic");
+    expect(log.checked).toBe(false);
+
+    fireEvent.change(message, { target: { value: "The mic cuts me off." } });
+    fireEvent.click(log);
+
+    expect(store.getState().app.feedback).toMatchObject({ message: "The mic cuts me off.", includeSessionLog: true });
+    expect(message.value).toBe("The mic cuts me off.");
+    expect(log.checked).toBe(true);
+  });
+
+  it("Send is disabled while the message is blank, and sends the draft once written", async () => {
+    const { container, store, api } = renderWithStore(<DialogHost />, { initial: draft("  ") });
+    const send = () => container.querySelector(".qa-feedback-send") as HTMLButtonElement;
+    expect(send().disabled).toBe(true);
+
+    fireEvent.change(container.querySelector(".qa-feedback-message")!, { target: { value: "Love it." } });
+    fireEvent.click(send());
+    await flush();
+
+    expect(api.feedbackSent.map((f) => f.message)).toEqual(["Love it."]);
+    expect(store.getState().app.openDialog).toBeNull();
+  });
+
+  it("closing keeps the draft for next time", () => {
+    const { container, store } = renderWithStore(<DialogHost />, { initial: draft("Half a thought") });
+    fireEvent.click(container.querySelector(".qa-dialog-close") as HTMLButtonElement);
+    act(() => store.getState().dispatch({ type: "draft_feedback" }));
+    expect((container.querySelector(".qa-feedback-message") as HTMLTextAreaElement).value).toBe("Half a thought");
+  });
+});

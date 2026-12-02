@@ -32,7 +32,8 @@ import { hashPassword, verifyPassword } from "../auth/password";
 import { handleTurn } from "./turn";
 import { buildDiagnostics } from "./diagnostics";
 import { exportDocument } from "./export";
-import { sanitizeFilename, settingsSchema, sortKeySchema } from "./validation";
+import { feedbackSchema, sanitizeFilename, settingsSchema, sortKeySchema } from "./validation";
+import { reportFeedback } from "../alerts";
 import { debugLog } from "../debug";
 import { dailySpend } from "../spend";
 
@@ -421,6 +422,25 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const name = log.document ? sanitizeFilename(log.document.name) : "session";
     c.header("Content-Disposition", `attachment; filename="${name}-diagnostics.json"`);
     return c.json(log);
+  });
+
+  // Feedback for the developer: stored, then announced by a warning and the
+  // healthcheck's fail ping, which carry only its id (read it with npm run feedback).
+  // A non-null clientLog means the user chose to include the session's diagnostic log.
+  app.post("/api/feedback", async (c) => {
+    const user = requireUser(c);
+    const parsed = feedbackSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "invalid feedback", detail: parsed.error.issues }, 400);
+    const { message, sessionId, documentId, clientLog } = parsed.data;
+    let sessionLog: string | null = null;
+    if (clientLog) {
+      const log = await buildDiagnostics(repos, user.id, documentId, sessionId);
+      if (!log) return c.json({ error: "document not found" }, 404);
+      sessionLog = JSON.stringify({ ...log, client: clientLog });
+    }
+    const id = await repos.feedback.create(user.id, { message, sessionLog, createdAt: new Date().toISOString() });
+    await reportFeedback(id);
+    return c.json({ ok: true });
   });
 
   // What the client did with a turn's response (see TurnOutcome).

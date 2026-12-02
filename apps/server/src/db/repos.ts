@@ -23,6 +23,7 @@ import {
   users,
   versions,
   webPages,
+  feedback,
 } from "./schema";
 import type { Database } from "./sqlite";
 
@@ -163,6 +164,11 @@ export interface PromptTextsRepo {
   getMany(hashes: string[]): Promise<Record<string, string>>;
 }
 
+export interface FeedbackRepo {
+  /** Store a report; `sessionLog` is the diagnostic log as JSON, or null. Returns its id. */
+  create(userId: string, report: { message: string; sessionLog: string | null; createdAt: string }): Promise<string>;
+}
+
 export interface WebPagesRepo {
   get(userId: string, url: string): Promise<WebPage | null>;
   /** Store a page's text, replacing any earlier copy of the same URL but keeping
@@ -190,6 +196,7 @@ export interface Repos {
   promptTexts: PromptTextsRepo;
   webPages: WebPagesRepo;
   settings: SettingsRepo;
+  feedback: FeedbackRepo;
 }
 
 // -- Row -> domain mappers -------------------------------------------------
@@ -814,6 +821,14 @@ export function createRepos(db: Database): Repos {
     },
   };
 
+  const feedbackRepo: FeedbackRepo = {
+    async create(userId, report) {
+      const id = randomUUID();
+      await db.insert(feedback).values({ id, userId, ...report });
+      return id;
+    },
+  };
+
   return {
     users: usersRepo,
     documents: documentsRepo,
@@ -822,5 +837,6 @@ export function createRepos(db: Database): Repos {
     promptTexts: promptTextsRepo,
     webPages: webPagesRepo,
     settings: settingsRepo,
+    feedback: feedbackRepo,
   };
 }

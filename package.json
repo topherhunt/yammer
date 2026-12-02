@@ -14,7 +14,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "deploy": "bash devops/deploy.sh"
+    "deploy": "bash devops/deploy.sh",
+    "feedback": "bash devops/feedback.sh"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

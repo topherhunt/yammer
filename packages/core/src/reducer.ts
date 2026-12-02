@@ -63,6 +63,14 @@ function truncate(text: string): string {
     : oneLine;
 }
 
+function latestUserMessageId(state: AppState): string | null {
+  for (let i = state.chat.length - 1; i >= 0; i--) {
+    const entry = state.chat[i]!;
+    if (entry.kind === "user_message") return entry.id;
+  }
+  return null;
+}
+
 function withChat(state: AppState, entry: ChatEntry): AppState {
   return { ...state, chat: [...state.chat, entry] };
 }
@@ -593,6 +601,40 @@ export function applyAction(
         state,
         effects: [{ type: "download_diagnostics", documentId: state.activeDocument ? state.activeDocument.id : null }],
       };
+
+    case "draft_feedback": {
+      const prior = state.feedback ?? { message: "", includeSessionLog: false, draftedFor: null };
+      const feedback = {
+        message: action.message ?? prior.message,
+        includeSessionLog: action.includeSessionLog ?? prior.includeSessionLog,
+        draftedFor: ctx.author === "ai" ? latestUserMessageId(state) : prior.draftedFor,
+      };
+      return { state: { ...state, openDialog: "feedback", feedback }, effects: [] };
+    }
+
+    case "send_feedback": {
+      const feedback = state.feedback;
+      if (state.openDialog !== "feedback" || !feedback) {
+        return errorResult(state, ctx, "The feedback form isn't open, so there's nothing to send.");
+      }
+      const message = feedback.message.trim();
+      if (!message) return errorResult(state, ctx, "The feedback is empty, so it wasn't sent.");
+      // Checked even when the turn drafts and sends at once, so the user always sees what goes.
+      if (ctx.author === "ai" && feedback.draftedFor !== null && feedback.draftedFor === latestUserMessageId(state)) {
+        return errorResult(state, ctx, 'Feedback isn\'t sent in the same breath it\'s drafted. Check the draft, then say "send it".');
+      }
+      return {
+        state: { ...state, openDialog: null, feedback: null },
+        effects: [
+          {
+            type: "send_feedback",
+            message,
+            includeSessionLog: feedback.includeSessionLog,
+            documentId: state.activeDocument ? state.activeDocument.id : null,
+          },
+        ],
+      };
+    }
 
   }
 }

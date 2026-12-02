@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useStoreApi } from "../store/context";
 import { DialogHost } from "../components/DialogHost";
 import { AccountName, MenuToggle } from "../components/NavItems";
+import { Notice } from "../components/Notice";
 import { COMMANDS_INTRO, CommandCards, WakeWordCallout } from "../components/ThingsToSay";
 
 // The home page: where every page load starts, and where "go back to the home
@@ -64,7 +65,7 @@ export function HomeLayout({
   );
 }
 
-export function HomeContent({ cta }: { cta: ReactNode }) {
+export function HomeContent({ cta, footerStart }: { cta: ReactNode; footerStart?: ReactNode }) {
   return (
     <main className="mx-auto flex max-w-5xl flex-col items-center gap-16 px-6 py-12">
       <section className="flex flex-col items-center gap-5 text-center">
@@ -99,6 +100,7 @@ export function HomeContent({ cta }: { cta: ReactNode }) {
       </section>
 
       <footer className="flex gap-4 text-sm text-gray-500 dark:text-slate-400">
+        {footerStart}
         <a href="/privacy-policy" className="hover:underline">
           Privacy
         </a>
@@ -119,7 +121,13 @@ export function HomePage() {
   return (
     <HomeLayout navLeft={<MenuToggle />} navRight={<AccountName />}>
       <DialogHost />
+      <Notice />
       <HomeContent
+        footerStart={
+          <button type="button" className="qa-footer-feedback hover:underline" onClick={() => api.getState().dispatch({ type: "draft_feedback" })}>
+            Send feedback
+          </button>
+        }
         cta={
           <>
             <button

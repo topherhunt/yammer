@@ -21,7 +21,7 @@ rsync -az --delete --delay-updates --rsync-path="${RSYNC_PATH}" -e "ssh -p ${SSH
   --include='/apps/' --include='/apps/server/' \
   --include='/apps/server/dist/***' --include='/apps/server/drizzle/***' \
   --include='/apps/server/scripts/' --include='/apps/server/scripts/backup-db.mjs' \
-  --include='/apps/server/scripts/healthcheck-ping.mjs' \
+  --include='/apps/server/scripts/healthcheck-ping.mjs' --include='/apps/server/scripts/read-feedback.mjs' \
   --include='/apps/web/' --include='/apps/web/dist/***' \
   --exclude='*' \
   "${REPO_ROOT}/" "${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}/"

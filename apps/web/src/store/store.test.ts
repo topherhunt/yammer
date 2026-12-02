@@ -965,6 +965,47 @@ describe("document download", () => {
   });
 });
 
+describe("sending feedback", () => {
+  const draftAndSend = async (store: ReturnType<typeof makeStore>["store"], includeSessionLog: boolean) => {
+    store.getState().dispatch({ type: "draft_feedback", message: "The mic cuts me off.", includeSessionLog });
+    store.getState().dispatch({ type: "send_feedback" });
+    for (let i = 0; i < 4; i++) await flush();
+  };
+
+  it("sends the message without a log when the box is unticked, then says it was sent", async () => {
+    const { store, api } = makeStore({ initial: openDocState });
+    await draftAndSend(store, false);
+
+    expect(api.feedbackSent).toEqual([{ message: "The mic cuts me off.", sessionId: "session-1", documentId: "d1", clientLog: null }]);
+    expect(store.getState().notice).toMatch(/sent/i);
+    expect(store.getState().app.feedback).toBeNull();
+  });
+
+  it("with the session log included, sends the browser's part of the log for the server to store with it", async () => {
+    const { store, api } = makeStore({ initial: openDocState });
+    await draftAndSend(store, true);
+
+    const clientLog = api.feedbackSent[0]!.clientLog as { sessionId: string; chat: unknown; unsavedVersions: unknown };
+    expect(clientLog.sessionId).toBe("session-1");
+    expect(clientLog.chat).toEqual(store.getState().app.chat);
+    expect(clientLog.unsavedVersions).toEqual([]);
+  });
+
+  it("a send that fails reopens the form with the draft and reports the error", async () => {
+    const { store, api } = makeStore({ initial: openDocState });
+    api.sendFeedback = async () => {
+      throw new Error("offline");
+    };
+    await draftAndSend(store, true);
+
+    const { app } = store.getState();
+    expect(app.openDialog).toBe("feedback");
+    expect(app.feedback).toMatchObject({ message: "The mic cuts me off.", includeSessionLog: true });
+    expect(app.chat.at(-1)).toMatchObject({ kind: "error", message: expect.stringContaining("offline") });
+    expect(store.getState().notice).toMatch(/didn't send/);
+  });
+});
+
 describe("diagnostic-log download", () => {
   interface DiagnosticsFile {
     sessions: unknown;

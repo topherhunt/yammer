@@ -55,6 +55,16 @@ describe("assembleContext", () => {
     );
   });
 
+  it("shows the open feedback draft word for word, and whether the session log goes with it", () => {
+    const state = docState("x", {
+      openDialog: "feedback",
+      feedback: { message: "The mic cuts me off.", includeSessionLog: true, draftedFor: null },
+    });
+    const contents = assembleContext(state, NOW).openDialog!.contents;
+    expect(contents).toContain('"The mic cuts me off."');
+    expect(contents).toContain("Include session log: yes");
+  });
+
   it("sends only chat after the checkpoint verbatim and surfaces the summary", () => {
     const state = docState("hello", {
       chat: [

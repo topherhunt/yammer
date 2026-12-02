@@ -11,6 +11,7 @@ import type { DailySpend } from "@yammer/core";
 import type {
   ApiClient,
   DocumentPayload,
+  FeedbackRequest,
   PersistUndo,
   TurnRequest,
   TurnStreamCallbacks,
@@ -163,6 +164,13 @@ export class MockApiClient implements ApiClient {
   ): Promise<Record<string, unknown>> {
     this.diagnosticsRequests.push({ sessionId, documentId });
     return this.diagnostics ?? { format: "yammer-diagnostics/2", sessions: [], versions: [] };
+  }
+
+  /** Feedback reports sent, so tests can assert what went. */
+  readonly feedbackSent: FeedbackRequest[] = [];
+
+  async sendFeedback(req: FeedbackRequest): Promise<void> {
+    this.feedbackSent.push(req);
   }
 
   async getSpend(): Promise<DailySpend> {

@@ -142,6 +142,17 @@ export const webPages = sqliteTable(
   (t) => [uniqueIndex("web_pages_user_url_idx").on(t.userId, t.url)],
 );
 
+/** Feedback sent to the developer. sessionLog is the diagnostic log as JSON, when the user included it. */
+export const feedback = sqliteTable("feedback", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  message: text("message").notNull(),
+  sessionLog: text("session_log"),
+  createdAt: text("created_at").notNull(),
+});
+
 /** One chat line as the model saw it. */
 export type ChatLine = { role: string; text: string };
 
@@ -153,4 +164,4 @@ export interface LookupCall {
 }
 
 /** The full schema object, passed to drizzle() so the relational config is set. */
-export const schema = { users, documents, versions, turns, promptTexts, webPages };
+export const schema = { users, documents, versions, turns, promptTexts, webPages, feedback };

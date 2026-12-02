@@ -16,13 +16,14 @@ describe("applyMigrations", () => {
   it("applies the real migrations to an empty database, then nothing on a second run", () => {
     const sqlite = openSqlite(":memory:");
     const all = readMigrations();
-    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql", "0004_turn_created_idx.sql", "0005_user_session_version.sql", "0006_password_login.sql"];
+    const names = ["0000_init.sql", "0001_turn_lookups.sql", "0002_turn_clock.sql", "0003_web_pages.sql", "0004_turn_created_idx.sql", "0005_user_session_version.sql", "0006_password_login.sql", "0007_feedback.sql"];
     expect(all.map((m) => m.name)).toEqual(names);
 
     expect(applyMigrations(sqlite, all)).toEqual(names);
     expect(recorded(sqlite)).toEqual(names);
     expect(tableNames(sqlite)).toEqual([
       "documents",
+      "feedback",
       "prompt_texts",
       "schema_migrations",
       "turns",
@@ -86,7 +87,7 @@ describe("applyMigrations", () => {
       `INSERT INTO "documents" ("id", "user_id", "name", "created_at", "updated_at", "current_version_id", "undo_stack", "undo_cursor") VALUES ('d', 'u', 'Doc', 'c', 'c', NULL, '[]', 0)`,
     );
 
-    expect(applyMigrations(sqlite, all)).toEqual(["0006_password_login.sql"]);
+    expect(applyMigrations(sqlite, all.slice(0, 7))).toEqual(["0006_password_login.sql"]);
     expect(sqlite.prepare(`SELECT "id", "google_sub", "password_hash", "session_version" FROM "users"`).all()).toEqual([
       { id: "u", google_sub: "g", password_hash: null, session_version: 3 },
     ]);

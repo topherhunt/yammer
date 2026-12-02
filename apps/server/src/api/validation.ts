@@ -52,3 +52,12 @@ export function sanitizeFilename(name: string): string {
       .slice(0, 100) || "document"
   );
 }
+
+// POST /api/feedback body. A non-null clientLog (the browser's part of the
+// diagnostic log) means the user chose to include the session log.
+export const feedbackSchema = z.object({
+  message: z.string().trim().min(1).max(20_000),
+  sessionId: z.string().min(1),
+  documentId: z.string().nullable(),
+  clientLog: z.record(z.string(), z.unknown()).nullable(),
+});

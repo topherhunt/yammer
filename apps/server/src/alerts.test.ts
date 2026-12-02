@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { configureAlerts, reportError } from "./alerts";
+import { configureAlerts, reportError, reportFeedback } from "./alerts";
 
 describe("reportError", () => {
   let errorLog: ReturnType<typeof vi.spyOn>;
@@ -48,5 +48,37 @@ describe("reportError", () => {
 
     const pingFailures = errorLog.mock.calls.filter((c) => c[0] === "Healthcheck fail ping failed:");
     expect(pingFailures.map((c) => String(c[1]))).toEqual(["Error: HTTP 404", "Error: offline"]);
+  });
+});
+
+describe("reportFeedback", () => {
+  let warnLog: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warnLog = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    configureAlerts(undefined);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    warnLog.mockRestore();
+  });
+
+  it("logs a 'Feedback received' warning with the id and POSTs the same line to the check's /fail URL", async () => {
+    const fetchMock = vi.fn(async () => new Response("OK"));
+    vi.stubGlobal("fetch", fetchMock);
+    configureAlerts("https://hc-ping.com/abc-123");
+
+    await reportFeedback("f1");
+
+    expect(warnLog).toHaveBeenCalledWith("Feedback received: f1. Read it with npm run feedback.");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://hc-ping.com/abc-123/fail");
+    expect(init.body).toBe("Feedback received: f1. Read it with npm run feedback.");
+  });
+
+  it("marks the line as a warning for journald when running under systemd", async () => {
+    vi.stubEnv("JOURNAL_STREAM", "8:12345");
+    await reportFeedback("f1");
+    expect(warnLog).toHaveBeenCalledWith("<4>Feedback received: f1. Read it with npm run feedback.");
   });
 });

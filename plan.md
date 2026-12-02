@@ -112,6 +112,10 @@ The cap (`apps/server/src/spend.ts`) sums the account's turns since midnight UTC
 
 "Download full diagnostic log" (menu click or voice) serializes this document's `Turn` rows (transcript -> raw LLM response -> resulting actions) plus the full `Version` history into a single JSON (and a human-readable rendering) file the user can email for troubleshooting. It's just a query + serialize over the append-only tables.
 
+### Feedback to the developer
+
+"Tell the developer..." makes the AI `draft_feedback { message?, includeSessionLog? }`, which opens the feedback dialog with its draft (the home footer's "Send feedback" link opens it too). The session-log box is opt-in; ticked, the report carries the diagnostic log plus the client's chat. `send_feedback` (by voice, or the Send button) posts it to `/api/feedback`. The reducer refuses an AI send in reply to the same user message that drafted or changed the draft, so the user always sees what goes; the draft survives closing and clears only once sent. The server stores it in the `feedback` table, logs a warning and pings the healthcheck's `/fail` with only the report's id; `npm run feedback` reads the reports from the live database. No email yet.
+
 ### Password reset by email (wish list)
 
 Password accounts have no reset yet: a forgotten password means no way back in. Add an emailed, single-use, short-lived reset link that sets a new password and ends the account's other sessions (`endSessions`).

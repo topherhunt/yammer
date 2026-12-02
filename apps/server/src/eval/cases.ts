@@ -23,6 +23,7 @@ import {
   type ActionType,
   type AppState,
   type DialogKind,
+  type FeedbackDraft,
   type Panel,
   type SearchResult,
   type SituationalContext,
@@ -59,6 +60,8 @@ export interface EvalCase {
   history?: (Pick<Version, "author" | "kind" | "summary"> & { createdAt?: string })[];
   /** A dialog to present as already open (close_dialog / restore-from-history cases). */
   openDialog?: DialogKind;
+  /** The feedback draft, required with openDialog "feedback". */
+  feedback?: FeedbackDraft;
   /** The panel showing on a phone; defaults to "document" as in a live session. */
   activePanel?: Panel;
   /** A version the model already opened, as in the follow-up turn after read_version. */
@@ -213,6 +216,7 @@ function stateForCase(c: EvalCase): AppState {
     undoStack: history.map((v) => v.id),
     undoCursor: history.length - 1,
     openDialog: c.openDialog ?? null,
+    feedback: c.feedback ?? null,
     activePanel: c.activePanel ?? "document",
     readVersion:
       c.readVersionSeq === undefined
@@ -986,6 +990,71 @@ export const cases: EvalCase[] = [
     assert: ({ actions }) => {
       const listen = pick(actions, "set_listening");
       ensure(listen.state === "paused", `expected paused, got "${listen.state}"`);
+    },
+  },
+  {
+    name: "'tell the developer...' drafts feedback in the user's words, without sending it or attaching the log",
+    docText: "Working on the introduction paragraph.",
+    transcript: "Tell the developer the mic keeps cutting me off.",
+    assert: ({ actions }) => {
+      const draft = pick(actions, "draft_feedback");
+      const message = draft.message ?? "";
+      ensure(has(message, "mic") && has(message, "cut"), `the draft should say the mic cuts them off; got "${message}"`);
+      ensure(draft.includeSessionLog !== true, "the session log is opt-in: it must not be ticked unasked");
+      ensureAbsent(actions, "send_feedback", "feedback must not be sent before the user has seen the draft");
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "'include my session log' ticks the box on the open feedback form, without sending",
+    docText: "Working on the introduction paragraph.",
+    openDialog: "feedback",
+    feedback: { message: "The mic keeps cutting me off.", includeSessionLog: false, draftedFor: "c0" },
+    earlierChat: [
+      { role: "user", text: "Tell the developer the mic keeps cutting me off." },
+      { role: "ai", text: "Here's your feedback. Say \"send it\" when it reads right." },
+    ],
+    transcript: "Include my session log.",
+    assert: ({ actions }) => {
+      const draft = pick(actions, "draft_feedback");
+      ensure(draft.includeSessionLog === true, `expected includeSessionLog true, got ${String(draft.includeSessionLog)}`);
+      ensure(draft.message === undefined || has(draft.message, "cutting me off"), `the message should be kept; got "${draft.message}"`);
+      ensureAbsent(actions, "send_feedback", "ticking the log box must not also send");
+    },
+  },
+  {
+    name: "rewording the open feedback draft replaces its message, without sending",
+    docText: "Working on the introduction paragraph.",
+    openDialog: "feedback",
+    feedback: { message: "The mic keeps cutting me off.", includeSessionLog: false, draftedFor: "c0" },
+    earlierChat: [
+      { role: "user", text: "Tell the developer the mic keeps cutting me off." },
+      { role: "ai", text: "Here's your feedback. Say \"send it\" when it reads right." },
+    ],
+    transcript: "Also say it happens mostly in the middle of long sentences.",
+    assert: ({ actions }) => {
+      const draft = pick(actions, "draft_feedback");
+      const message = draft.message ?? "";
+      ensure(has(message, "cutting me off") || has(message, "cuts me off"), `the reworded draft should keep the original point; got "${message}"`);
+      ensure(has(message, "sentence"), `the reworded draft should add the new detail; got "${message}"`);
+      ensureAbsent(actions, "send_feedback", "revising must not also send");
+    },
+  },
+  {
+    name: "'send it' with the feedback form open sends it",
+    docText: "Working on the introduction paragraph.",
+    openDialog: "feedback",
+    feedback: { message: "The mic keeps cutting me off.", includeSessionLog: true, draftedFor: "c0" },
+    earlierChat: [
+      { role: "user", text: "Tell the developer the mic keeps cutting me off." },
+      { role: "ai", text: "Here's your feedback. Say \"send it\" when it reads right." },
+      { role: "user", text: "Include my session log." },
+    ],
+    transcript: "Send it.",
+    assert: ({ actions }) => {
+      pick(actions, "send_feedback");
+      ensureAbsent(actions, "draft_feedback", "sending must send the draft as shown, not change it first");
+      ensureNoMutation(actions);
     },
   },
   {

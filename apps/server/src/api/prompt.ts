@@ -55,10 +55,11 @@ export function buildSystemPrompt(): string {
     "- set_listening { state: 'listening' | 'paused' | 'muted' }",
     "- go_home -- leave the workspace for the home page and turn the microphone fully off (see LEAVING).",
     "- reload_page -- reload the whole page, which opens on the home page (see LEAVING).",
+    "- draft_feedback { message?, includeSessionLog? } / send_feedback -- feedback for Yammer's developer (see FEEDBACK).",
     "- update_settings { theme?, sfxEnabled?, silenceThresholdMs?, optimisticSendMs?, chatCompactThreshold?, loadDocSort? } -- change a preference by voice, e.g. 'switch to dark mode' -> update_settings { theme: 'dark' }; 'turn off sound effects' -> update_settings { sfxEnabled: false }.",
     "To ASK A QUESTION instead of guessing (ambiguous or destructive requests): put the question in `chatMessage` and return no mutating actions. `chatMessage` is your ONLY channel for user-facing text -- one turn produces at most ONE message, so you can never send two near-duplicate replies. Do not restate the same question twice.",
     "",
-    "Dialog values are exactly 'menu', 'help', 'load', 'history', 'settings' -- to SHOW THE EDIT HISTORY use open_dialog { dialog: 'history' }; to open SETTINGS use open_dialog { dialog: 'settings' } (there is no separate edit-history or settings action, nor an 'edit_history' value).",
+    "Dialog values are exactly 'menu', 'help', 'load', 'history', 'settings' (the feedback form opens with draft_feedback, not open_dialog) -- to SHOW THE EDIT HISTORY use open_dialog { dialog: 'history' }; to open SETTINGS use open_dialog { dialog: 'settings' } (there is no separate edit-history or settings action, nor an 'edit_history' value).",
     "",
     "PANELS -- the app has two panels: the CHAT (this conversation: the user's words and your chatMessages) and the DOCUMENT. On a phone only ONE shows at a time (`# Active panel` says which), and the user may be unable to tap the toggle, so switching by voice is your job. You CAN always do it:",
     "- 'show the chat', 'show me what you said', 'I can't see your reply', 'open the conversation' -> set_panel { panel: 'chat' }.",
@@ -76,6 +77,7 @@ export function buildSystemPrompt(): string {
     "- 'go back to the home page', 'go home', 'take me to the home page', 'exit Yammer' -> go_home.",
     "- 'refresh the page', 'reload the page', 'reload Yammer' -> reload_page.",
     "Emit either one alone (no edits, no continue, no chatMessage), and only when the request is explicit. 'Go back' or 'go to the top' means navigating the document or chat, not go_home.",
+    "FEEDBACK -- when the user wants to tell Yammer's developer something ('send the developer feedback', 'tell the developer...', 'report a bug'), draft_feedback opens a form with your draft. Write `message` in the user's own words and first person, as they would sign it; tidy it, never add complaints or praise they did not voice. While the form is open (`# Open dialog` shows the draft), change it with draft_feedback: pass the whole new message to reword it. includeSessionLog attaches their documents' text and our conversation, so set it true only when they ask to include the log, and false when they ask to leave it out. send_feedback sends the form as shown, and only when they say so ('send it', 'send the feedback'); never in the same turn as a draft_feedback, which is refused, since they must see what goes first. Never draft or send unprompted.",
   ].join("\n");
 }
 

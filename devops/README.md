@@ -15,7 +15,7 @@ Run every script with `bash devops/<script>.sh` from the repo root. Settings def
 5. **Provision** (idempotent; safe to rerun after changing config): `bash devops/provision.sh`. It refuses a port or domain another app has registered, and stops if `/opt/node26` is missing.
 6. **Secrets.** `cp devops/production.env.example devops/production.env`, fill in every value, then `bash devops/push-env.sh`. `ALLOWED_EMAILS` is an optional sign-in allowlist: when set, any other email gets a 403 at Google sign-in, password sign-up and password log-in; blank lets anyone in. Password sign-up does not verify the email, so the allowlist only really holds for Google sign-in.
 7. **Deploy:** `npm run deploy` (runs `bash devops/deploy.sh`).
-8. **Alerts (optional).** At healthchecks.io, add a check with a period of 1 day and a grace time of 2 hours, then put its ping URL in `HEALTHCHECK_URL` in `devops/production.env` and run `bash devops/push-env.sh`. A timer pings it daily at 09:00 UTC (and each deploy pings it) when `https://<DOMAIN>/health` answers, or pings `/fail` when it doesn't. The app pings `/fail` on any server error, with the error in the ping body. healthchecks.io emails when the check goes down, and again when no ping arrives for a day plus grace.
+8. **Alerts (optional).** At healthchecks.io, add a check with a period of 1 day and a grace time of 2 hours, then put its ping URL in `HEALTHCHECK_URL` in `devops/production.env` and run `bash devops/push-env.sh`. A timer pings it daily at 09:00 UTC (and each deploy pings it) when `https://<DOMAIN>/health` answers, or pings `/fail` when it doesn't. The app pings `/fail` on any server error, with the error in the ping body, and when someone sends feedback, with only the report's id in the body (read it with `npm run feedback`). Both also log at warning or above, so `bash devops/logs.sh -p warning --since today` shows them. healthchecks.io emails when the check goes down, and again when no ping arrives for a day plus grace.
 
 ## Everyday
 
@@ -25,6 +25,7 @@ Run every script with `bash devops/<script>.sh` from the repo root. Settings def
 | `bash devops/push-env.sh` | Replace `/etc/yammer.env` from `devops/production.env` and restart |
 | `bash devops/restart.sh` | Restart without deploying |
 | `bash devops/logs.sh` | Follow the journal; pass journalctl args to print once instead, e.g. `--since "1 hour ago"` |
+| `npm run feedback` (`bash devops/feedback.sh`) | List the 20 newest feedback reports, read-only; `npm run feedback -- <id>` prints one with its session log |
 | `bash devops/status.sh` | Service, socket, local and public health, recent errors, backups, host resources |
 
 ## On the host

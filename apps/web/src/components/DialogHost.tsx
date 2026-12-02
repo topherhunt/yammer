@@ -10,7 +10,7 @@ import { useAccount } from "../account";
 import { ScrollIndicator } from "./ScrollIndicator";
 import { COMMANDS_INTRO, CommandList, WakeWordCallout } from "./ThingsToSay";
 
-// Modal host for the four dialogs (menu / help / load / history). Fully
+// Modal host for the dialogs (menu / help / settings / load / history / feedback). Fully
 // mouse+keyboard operable: Escape and backdrop-click close, every option is a
 // native button. Each option maps to exactly one Action dispatched through the
 // reducer -- the same actions the LLM would emit by voice.
@@ -162,6 +162,7 @@ export function DialogHost() {
   const history = useAppStore((s) => s.app.history);
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
+  const feedback = useAppStore((s) => s.app.feedback);
   const scrollCommand = useAppStore((s) => s.scrollCommand);
   const account = useAccount();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -325,6 +326,47 @@ export function DialogHost() {
             onClick={() => void api.getState().signOut()}
           >
             Sign out
+          </button>
+        </div>
+      </DialogFrame>
+    );
+  }
+
+  if (openDialog === "feedback") {
+    if (!feedback) throw new Error("The feedback dialog is open with no draft.");
+    return (
+      <DialogFrame key="feedback" title="Send feedback" qa="qa-dialog-feedback" onClose={close} bodyRef={bodyRef}>
+        <div className="flex flex-col gap-3 text-sm text-gray-700 dark:text-slate-200">
+          <p className="text-gray-600 dark:text-slate-300">
+            Tell the developer what works, what doesn't, or what you wish Yammer did. Say "send it" when it reads right.
+          </p>
+          <textarea
+            aria-label="Your feedback"
+            className="qa-feedback-message min-h-32 w-full rounded border border-gray-300 bg-white p-2 dark:border-slate-600 dark:bg-slate-900"
+            value={feedback.message}
+            onChange={(e) => dispatch({ type: "draft_feedback", message: e.target.value })}
+          />
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              className="qa-feedback-log mt-0.5 h-4 w-4 shrink-0"
+              checked={feedback.includeSessionLog}
+              onChange={(e) => dispatch({ type: "draft_feedback", includeSessionLog: e.target.checked })}
+            />
+            <span>
+              Include my session log
+              <span className="block text-xs text-gray-500 dark:text-slate-400">
+                The open document's full text and edit history, and what you said to Yammer while working on it. It helps track down bugs.
+              </span>
+            </span>
+          </label>
+          <button
+            type="button"
+            className="qa-feedback-send btn self-end bg-blue-500 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-40 dark:bg-blue-600"
+            disabled={!feedback.message.trim()}
+            onClick={() => dispatch({ type: "send_feedback" })}
+          >
+            Send
           </button>
         </div>
       </DialogFrame>

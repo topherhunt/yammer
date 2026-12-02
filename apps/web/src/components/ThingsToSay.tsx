@@ -102,6 +102,14 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     examples: ["Stop listening.", "Hold on, I'm talking to my wife.", "Go back to the home page.", "Refresh the page."],
     note: "A plain \"stop\" while you're dictating won't pause. Going home turns the mic fully off so your phone's assistant can hear you; refreshing reloads Yammer from scratch.",
   },
+  {
+    icon: "bi-chat-heart-fill",
+    bg: "bg-fuchsia-100 dark:bg-fuchsia-400/15",
+    fg: "text-fuchsia-500 dark:text-fuchsia-300",
+    title: "Feedback",
+    examples: ["Tell the developer the mic keeps cutting me off.", "Include my session log.", "Send it."],
+    note: "Yammer writes it up in a form and waits for you to say \"send it\". Prefer typing? Use Send feedback at the bottom of the home page.",
+  },
 ];
 
 export const COMMANDS_INTRO = "These are examples, not magic words. Say it however you'd say it to a person.";

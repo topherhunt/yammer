@@ -5,6 +5,7 @@ import { DocumentPanel } from "./DocumentPanel";
 import { MicButton } from "./MicButton";
 import { AccountName, MenuToggle } from "./NavItems";
 import { DialogHost } from "./DialogHost";
+import { Notice } from "./Notice";
 import { VoiceToast } from "./VoiceToast";
 
 // Two-panel shell: chat sidebar (left) + document (right) on desktop; a single
@@ -88,6 +89,7 @@ export function AppShell() {
         </div>
       )}
       <DialogHost />
+      <Notice />
     </div>
   );
 }

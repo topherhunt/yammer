@@ -37,6 +37,15 @@ export interface TurnRequest {
   sttMeta?: unknown;
 }
 
+/** POST /api/feedback. A non-null `clientLog` (the browser's part of the diagnostic
+ * log) asks the server to store the session's diagnostic log with the message. */
+export interface FeedbackRequest {
+  message: string;
+  sessionId: string;
+  documentId: string | null;
+  clientLog: Record<string, unknown> | null;
+}
+
 /** A document plus its append-only version history, as returned by load/create. */
 export interface DocumentPayload {
   document: ActiveDocument;
@@ -113,6 +122,8 @@ export interface ApiClient {
    * diagnostics.ts) for the document's sessions, or just this session with no
    * document open. Parsed, so the store can add its own client section. */
   getDiagnostics(sessionId: string, documentId: string | null): Promise<Record<string, unknown>>;
+  /** POST /api/feedback -- a report for the developer, stored server-side. */
+  sendFeedback(req: FeedbackRequest): Promise<void>;
   /** GET /api/spend -- the account's estimated spend today against its daily cap. */
   getSpend(): Promise<DailySpend>;
   /** POST /auth/logout -- ends every session of this account. */

@@ -204,6 +204,16 @@ export const downloadDiagnosticsAction = z.object({
   type: z.literal("download_diagnostics"),
 });
 
+// Open the feedback dialog, setting whichever fields are given. Sending is a
+// separate action the AI may only take in reply to a later message.
+export const draftFeedbackAction = z.object({
+  type: z.literal("draft_feedback"),
+  message: z.string().optional(),
+  includeSessionLog: z.boolean().optional(),
+});
+
+export const sendFeedbackAction = z.object({ type: z.literal("send_feedback") });
+
 // Re-invoke the model once this turn's actions (and their loads) have landed, so
 // one spoken command can take several steps ("open X, then add Y").
 export const continueAction = z.object({ type: z.literal("continue") });
@@ -236,6 +246,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   reloadPageAction,
   updateSettingsAction,
   downloadDiagnosticsAction,
+  draftFeedbackAction,
+  sendFeedbackAction,
   continueAction,
 ]);
 
