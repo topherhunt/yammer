@@ -9,7 +9,7 @@ import type { SfxSound } from "@yammer/shared";
 // exhaustively unit-testable with injected events.
 //
 // Modes (the user-visible listening state):
-//   idle     -- before the tap-to-start gate; nothing captured.
+//   idle     -- before the first enter-button tap; nothing captured.
 //   listening-- capturing; `phase` tracks the utterance sub-state.
 //   paused   -- soft stop: capture released, wake-word spotter alive.
 //   muted    -- hard stop: capture and wake-word both off.
@@ -41,7 +41,7 @@ export interface ListeningState {
 }
 
 export type ListeningEvent =
-  | { type: "START" } // tap-to-start gate granted the mic
+  | { type: "START" } // first enter-button tap granted the mic
   | { type: "PAUSE" }
   | { type: "MUTE" }
   | { type: "RESUME" } // wake word or a click while paused/muted

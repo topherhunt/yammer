@@ -959,6 +959,25 @@ export const cases: EvalCase[] = [
       );
     },
   },
+  {
+    name: "'go back to the home page' goes home, not a reload or a pause",
+    docText: "Working on the introduction paragraph.",
+    transcript: "Go back to the home page.",
+    assert: ({ actions }) => {
+      pick(actions, "go_home");
+      ensureAbsent(actions, "reload_page", "go home must not reload the page");
+      ensureAbsent(actions, "set_listening", "go home must not also set_listening");
+    },
+  },
+  {
+    name: "'refresh the page' reloads, not a trip home",
+    docText: "Working on the introduction paragraph.",
+    transcript: "Refresh the page.",
+    assert: ({ actions }) => {
+      pick(actions, "reload_page");
+      ensureAbsent(actions, "go_home", "refresh must not go_home instead");
+    },
+  },
   ...WEB_CASES,
   {
     name: "an ambiguous request asks a question (chatMessage) AND makes no guessed edit",

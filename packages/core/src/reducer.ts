@@ -538,6 +538,15 @@ export function applyAction(
       return { state: next, effects };
     }
 
+    case "go_home": {
+      // Muted, not paused: the paused wake-word spotter would keep the mic open.
+      const muted = applyAction(state, { type: "set_listening", state: "muted" }, ctx);
+      return { state: muted.state, effects: [...muted.effects, { type: "show_home" }] };
+    }
+
+    case "reload_page":
+      return { state, effects: [{ type: "reload_page" }] };
+
     case "scroll": {
       // An open dialog covers both panels: it takes a plain scroll, and a scroll that
       // names a panel closes it to show that panel.

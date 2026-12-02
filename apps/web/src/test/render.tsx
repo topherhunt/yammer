@@ -12,7 +12,13 @@ import { StoreProvider } from "../store/context";
 // STT, inspect backend calls, and assert on rendered output.
 
 export function makeTestStore(
-  config: { api?: MockApiConfig; initial?: Partial<AppState>; onSignedOut?: () => void } = {},
+  config: {
+    api?: MockApiConfig;
+    initial?: Partial<AppState>;
+    onSignedOut?: () => void;
+    onReload?: () => void;
+    screen?: "home" | "workspace";
+  } = {},
 ) {
   const api = new MockApiClient(config.api);
   const stt = new MockStt();
@@ -25,6 +31,9 @@ export function makeTestStore(
     initial: config.initial,
     // Never the real page reload in jsdom.
     onSignedOut: config.onSignedOut ?? (() => {}),
+    onReload: config.onReload ?? (() => {}),
+    // Most component tests exercise the workspace; home-page tests opt in.
+    screen: config.screen ?? "workspace",
   });
   return { store, api, stt };
 }

@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AccountContext } from "../account";
+import { AccountContext, type Account } from "../account";
+import { HomeContent, HomeLayout } from "../pages/home";
 
 // Auth gate for the real app: the server requires a signed-in session for every
 // /api call and the /api/stt WebSocket, so we check /api/me on load and show the
-// homepage (Google sign-in, plus log in / sign up with an email and password) until
-// the user is authenticated. The backend-less mock demo (VITE_MOCK) and
-// injected-store tests skip this entirely.
+// home page (Google sign-in, plus log in / sign up with an email and password)
+// until the user is authenticated. The backend-less mock demo (VITE_MOCK, no
+// account) and injected-store tests skip this entirely.
 
-type AuthState = { kind: "loading" } | { kind: "anon" } | { kind: "authed"; email: string | null };
+type AuthState = { kind: "loading" } | { kind: "anon" } | { kind: "authed"; account: Account | null };
 type View = "home" | "login" | "signup";
 
 const inputClass =
@@ -27,15 +28,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (import.meta.env.VITE_MOCK === "1") {
-      setState({ kind: "authed", email: null });
+      setState({ kind: "authed", account: null });
       return;
     }
     let alive = true;
     fetch("/api/me", { credentials: "include" })
       .then(async (r) => {
         if (!r.ok) return { kind: "anon" } as const;
-        const { user } = (await r.json()) as { user: { email: string } };
-        return { kind: "authed", email: user.email } as const;
+        const { user } = (await r.json()) as { user: Account };
+        return { kind: "authed", account: { email: user.email, name: user.name } } as const;
       })
       .catch(() => ({ kind: "anon" }) as const)
       .then((next) => {
@@ -57,7 +58,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (state.kind === "authed") {
-    return <AccountContext.Provider value={state.email}>{children}</AccountContext.Provider>;
+    return <AccountContext.Provider value={state.account}>{children}</AccountContext.Provider>;
   }
 
   const navButton = (target: View, label: string, qa: string, extra: string) => (
@@ -72,39 +73,36 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="qa-signin-screen flex h-screen flex-col bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
-      <nav className="qa-home-nav flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-slate-700">
-        <button type="button" className="qa-nav-home text-lg font-semibold" onClick={() => setView("home")}>
-          Yammer
-        </button>
+    <HomeLayout
+      onBrand={() => setView("home")}
+      navRight={
         <div className="flex gap-2">
           {navButton("login", "Log in", "qa-nav-login", "bg-gray-100 text-gray-700 dark:bg-slate-700 dark:text-slate-200")}
           {navButton("signup", "Sign up", "qa-nav-signup", "bg-blue-500 text-white dark:bg-blue-600")}
         </div>
-      </nav>
-      <main className="grid flex-1 place-items-center p-6">
-        {view === "home" ? (
-          <div className="flex flex-col items-center gap-6 text-center">
-            <h1 className="text-3xl font-semibold">Yammer</h1>
-            <p className="max-w-xs text-sm text-gray-500 dark:text-slate-400">
-              Write, edit, and research with your voice. Sign in to continue.
-            </p>
+      }
+    >
+      {view === "home" ? (
+        <HomeContent
+          cta={
             <a
               href="/auth/google"
-              className="qa-signin btn bg-blue-500 px-6 py-3 text-base font-medium text-white dark:bg-blue-600"
+              className="qa-signin btn bg-blue-500 px-8 py-4 text-xl font-medium text-white shadow-lg dark:bg-blue-600"
             >
-              Sign in with Google
+              Log in with Google
             </a>
-          </div>
-        ) : (
-          <PasswordForm key={view} mode={view} onSignedIn={(email) => setState({ kind: "authed", email })} />
-        )}
-      </main>
-    </div>
+          }
+        />
+      ) : (
+        <main className="grid place-items-center p-6 pt-16">
+          <PasswordForm key={view} mode={view} onSignedIn={(account) => setState({ kind: "authed", account })} />
+        </main>
+      )}
+    </HomeLayout>
   );
 }
 
-function PasswordForm({ mode, onSignedIn }: { mode: "login" | "signup"; onSignedIn: (email: string) => void }) {
+function PasswordForm({ mode, onSignedIn }: { mode: "login" | "signup"; onSignedIn: (account: Account) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -122,9 +120,9 @@ function PasswordForm({ mode, onSignedIn }: { mode: "login" | "signup"; onSigned
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const body = (await res.json()) as { user?: { email: string }; error?: string };
+      const body = (await res.json()) as { user?: Account; error?: string };
       if (res.ok && body.user) {
-        onSignedIn(body.user.email);
+        onSignedIn({ email: body.user.email, name: body.user.name });
         return;
       }
       setError(body.error ?? `${title} failed (${res.status}).`);

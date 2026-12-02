@@ -43,6 +43,22 @@ describe("tap-to-start", () => {
     expect(stt.running).toBe(true);
     expect(controller.snapshot.mode).toBe("listening");
   });
+
+  it("start() after a mute (returning from the home page) resumes and awaits capture", async () => {
+    const { controller, stt } = makeController();
+    await controller.start();
+    controller.setListening("muted");
+    expect(stt.running).toBe(false);
+
+    stt.startError = new Error("device in use");
+    await expect(controller.start()).rejects.toThrow(/device in use/);
+    expect(controller.snapshot.mode).toBe("muted");
+
+    stt.startError = null;
+    await controller.start();
+    expect(stt.running).toBe(true);
+    expect(controller.snapshot.mode).toBe("listening");
+  });
 });
 
 describe("VAD -> pulse indicator", () => {

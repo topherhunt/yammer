@@ -14,7 +14,7 @@ const openDoc: Partial<AppState> = {
   history: [],
   undoStack: [],
   undoCursor: -1,
-  listening: "listening", // so the tap-to-start gate does not overlay
+  listening: "listening",
 };
 
 const flush = () => act(() => new Promise((r) => setTimeout(r, 0)));

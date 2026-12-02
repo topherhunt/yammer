@@ -61,7 +61,7 @@ export class WebAudioSfx implements Sfx {
         this.buffers.set(sound, this.render(this.ctx, TONES[sound]));
       }
     }
-    // A user gesture already unlocked audio (the tap-to-start gate via unlock()),
+    // A user gesture already unlocked audio (the enter button via unlock()),
     // but resume defensively in case the context started suspended.
     if (this.ctx.state === "suspended") await this.ctx.resume();
   }

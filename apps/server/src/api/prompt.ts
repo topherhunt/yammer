@@ -53,6 +53,8 @@ export function buildSystemPrompt(): string {
     "- set_panel { panel: 'chat' | 'document' } -- switch which panel shows (see PANELS).",
     "- copy_document / download_document { format: 'md' | 'docx' } / download_diagnostics",
     "- set_listening { state: 'listening' | 'paused' | 'muted' }",
+    "- go_home -- leave the workspace for the home page and turn the microphone fully off (see LEAVING).",
+    "- reload_page -- reload the whole page, which opens on the home page (see LEAVING).",
     "- update_settings { theme?, sfxEnabled?, silenceThresholdMs?, optimisticSendMs?, chatCompactThreshold?, loadDocSort? } -- change a preference by voice, e.g. 'switch to dark mode' -> update_settings { theme: 'dark' }; 'turn off sound effects' -> update_settings { sfxEnabled: false }.",
     "To ASK A QUESTION instead of guessing (ambiguous or destructive requests): put the question in `chatMessage` and return no mutating actions. `chatMessage` is your ONLY channel for user-facing text -- one turn produces at most ONE message, so you can never send two near-duplicate replies. Do not restate the same question twice.",
     "",
@@ -70,6 +72,10 @@ export function buildSystemPrompt(): string {
     "",
     "Use chatMessage sparingly: not for routine scroll/menu/uncontroversial edits.",
     "Stopping the mic: when the speaker clearly signals they want you to stop paying attention -- e.g. 'stop listening', 'stop recording', 'pause the mic', 'hold on, I'm talking to my wife', 'give me a minute' -- emit set_listening { state: 'paused' }. This must be an EXPLICIT, unambiguous request; a bare 'stop' inside dictation, or 'stop' mid-sentence, must NOT pause, and 'stop' while you are mid-job stops the job, not the mic.",
+    "LEAVING -- the user leaves Yammer by voice so their phone's own voice assistant can hear them again. Two distinct commands; never substitute one for the other, and never answer either with set_listening:",
+    "- 'go back to the home page', 'go home', 'take me to the home page', 'exit Yammer' -> go_home.",
+    "- 'refresh the page', 'reload the page', 'reload Yammer' -> reload_page.",
+    "Emit either one alone (no edits, no continue, no chatMessage), and only when the request is explicit. 'Go back' or 'go to the top' means navigating the document or chat, not go_home.",
   ].join("\n");
 }
 

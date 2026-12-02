@@ -6,7 +6,7 @@ import { userClock } from "../util/clock";
 import { cx } from "../util/cx";
 import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
-import { useAccountEmail } from "../account";
+import { useAccount } from "../account";
 import { ScrollIndicator } from "./ScrollIndicator";
 
 // Modal host for the four dialogs (menu / help / load / history). Fully
@@ -159,7 +159,7 @@ export function DialogHost() {
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
   const scrollCommand = useAppStore((s) => s.scrollCommand);
-  const accountEmail = useAccountEmail();
+  const account = useAccount();
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const close = () => api.getState().dispatch({ type: "close_dialog" });
@@ -198,9 +198,9 @@ export function DialogHost() {
   if (openDialog === "menu") {
     return (
       <DialogFrame key="menu" title="Menu" qa="qa-dialog-menu" onClose={close} bodyRef={bodyRef}>
-        {accountEmail && (
+        {account && (
           <p className="qa-menu-account mb-2 truncate text-xs text-gray-500 dark:text-slate-400">
-            Logged in as <span className="font-medium text-gray-700 dark:text-slate-200">{accountEmail}</span>
+            Logged in as <span className="font-medium text-gray-700 dark:text-slate-200">{account.email}</span>
           </p>
         )}
         <div className="flex flex-col gap-1">
@@ -231,6 +231,7 @@ export function DialogHost() {
         <div className="qa-help-body space-y-2 text-sm text-gray-600 dark:text-slate-300">
           <p>Speak naturally to write, edit, navigate, or research. What you say is interpreted as a command -- dictation is just one kind.</p>
           <p>Say an explicit phrase like "stop listening" to pause; say "Yammer, wake up" to resume. Every control here also works with mouse and keyboard.</p>
+          <p>Say "go back to the home page" to leave the workspace and turn the microphone fully off, so your phone's voice assistant can hear you again. Your chat stays where you left it. Or say "refresh the page" to reload Yammer from scratch.</p>
         </div>
       </DialogFrame>
     );

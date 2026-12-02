@@ -1,22 +1,18 @@
 import { cx } from "../util/cx";
 import { useAppStore, useStoreApi } from "../store/context";
-import { useTheme } from "../theme/useTheme";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentPanel } from "./DocumentPanel";
 import { MicButton } from "./MicButton";
 import { DialogHost } from "./DialogHost";
-import { TapToStartGate } from "./TapToStartGate";
 import { VoiceToast } from "./VoiceToast";
 
 // Two-panel shell: chat sidebar (left) + document (right) on desktop; a single
-// panel with a voice/tap toggle on mobile (iOS-first). Theme follows the OS by
-// default. The dialog host overlays the whole shell.
+// panel with a voice/tap toggle on mobile (iOS-first). The dialog host overlays
+// the whole shell.
 
 export function AppShell() {
   const api = useStoreApi();
-  const theme = useAppStore((s) => s.app.settings.theme);
   const activePanel = useAppStore((s) => s.app.activePanel);
-  useTheme(theme);
 
   const showChat = activePanel === "chat";
 
@@ -95,7 +91,6 @@ export function AppShell() {
         </div>
       )}
       <DialogHost />
-      <TapToStartGate />
     </div>
   );
 }

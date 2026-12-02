@@ -195,7 +195,7 @@ describe("DialogHost menu", () => {
 
   it("says which account is logged in, and says nothing when there is no account", () => {
     const signedIn = renderWithStore(
-      <AccountContext.Provider value="pat@example.com">
+      <AccountContext.Provider value={{ email: "pat@example.com", name: "Pat Doe" }}>
         <DialogHost />
       </AccountContext.Provider>,
       { initial: { openDialog: "menu" } },

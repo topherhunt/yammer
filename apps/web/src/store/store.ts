@@ -94,22 +94,22 @@ export interface AppStore {
    * pre-send grace window (drives the radial). Distinct from `sttPhase`, which
    * the turn loop owns for the LLM "sending" phase. */
   listeningPhase: "idle" | "finalizing";
-  /** Whether the tap-to-start gate has been dismissed and the mic granted. An
-   * edge/session flag, not persisted domain state. Only set true once capture is
-   * CONFIRMED, so the gate never dismisses on an optimistic (unconfirmed) start. */
-  micStarted: boolean;
+  /** Which page shows: the home page (where every page load starts, and where the
+   * go_home action returns with the mic released) or the workspace. An edge/session
+   * flag, not domain state: the session underneath survives a trip home. */
+  screen: "home" | "workspace";
   /** Whether the voice pipeline (the late-bound dynamic import) is wired and ready
    * to accept a start. An early tap before this is true is queued, not lost. */
   voiceReady: boolean;
-  /** True while a tap-to-start is queued waiting on `voiceReady` (drives the gate
-   * button's busy/label state). */
-  startQueued: boolean;
   lastError: string | null;
   scrollCommand: ScrollCommand | null;
 
-  /** Tap-to-start gate: dismiss the gate and begin listening. Must run inside a
-   * user gesture so the mic-permission request is allowed by the browser. If the
-   * voice pipeline is not yet ready the tap is queued and runs on ready. */
+  /** The home page's enter button: show the workspace and start listening. Must
+   * run inside the click, which is the user gesture startMic needs. */
+  enterWorkspace: () => void;
+  /** Begin listening. Must run inside a user gesture so the mic-permission request
+   * is allowed by the browser. If the voice pipeline is not yet ready the tap is
+   * queued and runs on ready. */
   startMic: () => void;
   /** Mark the (late-bound) voice pipeline ready; runs any queued tap-to-start. */
   setVoiceReady: (ready: boolean) => void;
@@ -192,6 +192,10 @@ export interface StoreDeps {
   reDrainDelayMs?: number;
   /** Runs after a successful sign-out. Defaults to reloading the page, which lands on the sign-in screen. */
   onSignedOut?: () => void;
+  /** Carries out the reload_page effect once everything has saved. Defaults to reloading the page. */
+  onReload?: () => void;
+  /** The screen a new store starts on. Defaults to the home page. */
+  screen?: "home" | "workspace";
 }
 
 export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
@@ -604,6 +608,12 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
           case "set_listening":
             applyListening(effect.state);
             break;
+          case "show_home":
+            set({ screen: "home" });
+            break;
+          case "reload_page":
+            runGuarded("Reloading the page", reloadWhenSaved);
+            break;
           case "copy_to_clipboard":
             runGuarded("Copying to the clipboard", () =>
               copyToClipboard(effect.text),
@@ -794,6 +804,20 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         return;
       }
       (deps.onSignedOut ?? reloadPage)();
+    }
+
+    /** Reload only once the turn that asked for it, its outcome report, and every
+     * edit have saved: a reload drops whatever is still in memory. */
+    async function reloadWhenSaved(): Promise<void> {
+      await turnSettled;
+      await outcomeSent;
+      flushKeyboardEdit();
+      kickDrain();
+      await drainPromise;
+      if (persistQueue.length > 0) {
+        throw new Error("some edits haven't saved yet. Try again once they save");
+      }
+      (deps.onReload ?? reloadPage)();
     }
 
     async function processTurns(): Promise<void> {
@@ -1050,11 +1074,15 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
       workingAnchorId: null,
       sttPhase: "idle",
       listeningPhase: "idle",
-      micStarted: false,
+      screen: deps.screen ?? "home",
       voiceReady: deps.voiceReady ?? true,
-      startQueued: false,
       lastError: null,
       scrollCommand: null,
+
+      enterWorkspace() {
+        set({ screen: "workspace" });
+        get().startMic();
+      },
 
       startMic() {
         // The click IS the user gesture: create + resume the shared AudioContext
@@ -1067,30 +1095,26 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         // dropping it as a no-op.
         if (!get().voiceReady) {
           queuedStart = true;
-          set({ startQueued: true });
           return;
         }
 
         if (!deps.startCapture) {
-          // Phase-3 / no real capture seam: optimistic start (existing behavior).
-          set({ micStarted: true, startQueued: false });
+          // No real capture seam (mocks, tests): optimistic start.
           get().dispatch({ type: "set_listening", state: "listening" });
           return;
         }
 
         // Confirmed-capture path: do NOT enter the listening state until the mic
         // is actually live. On a getUserMedia/permission denial, surface a clear
-        // error and stay in the gate so the user can retry.
-        set({ startQueued: false });
+        // error and stay muted so the user can retry from the mic button.
         void deps
           .startCapture()
           .then(() => {
-            set({ micStarted: true });
             get().dispatch({ type: "set_listening", state: "listening" });
           })
           .catch((err) => {
             surfaceError(
-              `Microphone access failed: ${errMessage(err)}. Please allow the microphone and tap to try again.`,
+              `Microphone access failed: ${errMessage(err)}. Please allow the microphone, then tap the mic button to try again.`,
             );
           });
       },
@@ -1099,7 +1123,6 @@ export function createAppStore(deps: StoreDeps): StoreApi<AppStore> {
         set({ voiceReady: ready });
         if (ready && queuedStart) {
           queuedStart = false;
-          set({ startQueued: false });
           get().startMic();
         }
       },

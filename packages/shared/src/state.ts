@@ -219,6 +219,8 @@ export type Effect =
       count: number;
     }
   | { type: "set_listening"; state: ListeningState }
+  | { type: "show_home" }
+  | { type: "reload_page" }
   | { type: "copy_to_clipboard"; text: string }
   | { type: "export_document"; documentId: string; format: "md" | "docx" }
   | { type: "play_sfx"; sound: SfxSound }

@@ -29,6 +29,21 @@ function renderComposer(initial: Partial<AppState> = withDoc) {
 
 const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
+describe("composer mic reflects machine signals", () => {
+  it("pulses while listening + VAD active and shows the radial while finalizing", () => {
+    const { store, container } = renderComposer();
+
+    // VAD speech -> pulse.
+    act(() => store.getState().setVoiceIndicator({ vad: true, finalizing: false }));
+    expect(container.querySelector(".qa-mic-pulsing")).not.toBeNull();
+
+    // Finalizing -> radial spinner, pulse off.
+    act(() => store.getState().setVoiceIndicator({ vad: false, finalizing: true }));
+    expect(container.querySelector(".qa-mic-pulsing")).toBeNull();
+    expect(container.querySelector(".qa-radial")).not.toBeNull();
+  });
+});
+
 describe("ChatComposer", () => {
   it("previews the live STT transcript as gray, read-only text until submitted", () => {
     const { store, box } = renderComposer();

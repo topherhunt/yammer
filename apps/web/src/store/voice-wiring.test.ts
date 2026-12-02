@@ -50,12 +50,11 @@ describe("set_listening effect -> listening machine", () => {
   });
 });
 
-describe("tap-to-start gate hook", () => {
-  it("startMic dismisses the gate and starts listening through the machine", () => {
+describe("startMic", () => {
+  it("starts listening through the machine", () => {
     const { store, setListenings } = makeStore();
-    expect(store.getState().micStarted).toBe(false);
+    expect(store.getState().app.listening).toBe("muted");
     store.getState().startMic();
-    expect(store.getState().micStarted).toBe(true);
     expect(store.getState().app.listening).toBe("listening");
     expect(setListenings).toEqual(["listening"]);
   });

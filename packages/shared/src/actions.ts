@@ -177,6 +177,15 @@ export const setListeningAction = z.object({
   state: z.enum(["listening", "paused", "muted"]),
 });
 
+// Leave the workspace for the home page and release the microphone, so the phone's
+// own voice assistant can hear the user again. The session (chat, open document)
+// stays in memory for when they come back.
+export const goHomeAction = z.object({ type: z.literal("go_home") });
+
+// Reload the page (which opens on the home page). Ends the in-memory session, but
+// only once every edit has saved.
+export const reloadPageAction = z.object({ type: z.literal("reload_page") });
+
 // Change a user preference by voice ("switch to dark mode", "turn off sound
 // effects"). Every field is optional -- only the provided ones are updated.
 export const updateSettingsAction = z.object({
@@ -223,6 +232,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   copyDocumentAction,
   downloadDocumentAction,
   setListeningAction,
+  goHomeAction,
+  reloadPageAction,
   updateSettingsAction,
   downloadDiagnosticsAction,
   continueAction,

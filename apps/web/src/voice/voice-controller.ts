@@ -107,15 +107,15 @@ export class VoiceController {
     return this.state;
   }
 
-  /** Tap-to-start: the first user gesture that grants the mic. Resolves only once
-   * capture is CONFIRMED; on a permission denial it stands the machine back down
-   * (MUTE) and rejects, so the caller keeps the gate up instead of showing a
-   * lying "Listening". */
+  /** A user gesture that starts listening: the first one, or a return after going
+   * home (muted) or a denial. Resolves only once capture is CONFIRMED; on a
+   * permission denial it stands the machine back down (MUTE) and rejects, so the
+   * caller stays muted instead of showing a lying "Listening". */
   async start(): Promise<void> {
     this.lastCapture = null;
     this.awaitingStart = true;
     try {
-      this.send({ type: "START" });
+      this.send({ type: this.state.mode === "idle" ? "START" : "RESUME" });
       if (this.lastCapture) await this.lastCapture;
     } catch (err) {
       this.send({ type: "MUTE" }); // release the half-open capture; revert state

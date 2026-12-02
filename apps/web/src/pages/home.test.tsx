@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { act, fireEvent, render } from "@testing-library/react";
+import type { AppState } from "@yammer/shared";
+import { App } from "../App";
+import { AccountContext } from "../account";
+import { makeTestStore } from "../test/render";
+import { ENTER_LABELS } from "./home";
+
+const openDoc: Partial<AppState> = {
+  activeDocument: { id: "d1", name: "Doc", text: "the cat sat", currentVersionId: "v0", currentSeq: 0 },
+  history: [],
+  undoStack: [],
+  undoCursor: -1,
+};
+
+describe("home page", () => {
+  it("shows the home page first, with an enter button labelled from the pool and no workspace", () => {
+    const { store } = makeTestStore({ initial: openDoc, screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    expect(container.querySelector(".qa-home-page .qa-home-features")).not.toBeNull();
+    expect(container.querySelector(".qa-app-shell")).toBeNull();
+    expect(ENTER_LABELS).toContain(container.querySelector(".qa-enter-workspace")?.textContent);
+  });
+
+  it("the enter button shows the workspace and starts listening", () => {
+    const { store } = makeTestStore({ initial: openDoc, screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    fireEvent.click(container.querySelector(".qa-enter-workspace") as HTMLButtonElement);
+
+    expect(container.querySelector(".qa-home-page")).toBeNull();
+    expect(container.querySelector(".qa-app-shell")).not.toBeNull();
+    expect(store.getState().app.listening).toBe("listening");
+  });
+
+  it("go_home returns to the home page with the mic off, and re-entering shows the same document", () => {
+    const { store } = makeTestStore({ initial: openDoc, screen: "home" });
+    const { container } = render(<App store={store} />);
+    fireEvent.click(container.querySelector(".qa-enter-workspace") as HTMLButtonElement);
+
+    act(() => store.getState().dispatch({ type: "go_home" }));
+
+    expect(container.querySelector(".qa-home-page")).not.toBeNull();
+    expect(container.querySelector(".qa-app-shell")).toBeNull();
+    expect(store.getState().app.listening).toBe("muted");
+
+    fireEvent.click(container.querySelector(".qa-enter-workspace") as HTMLButtonElement);
+    expect(container.querySelector(".cm-content")?.textContent).toContain("the cat sat");
+    expect(store.getState().app.listening).toBe("listening");
+  });
+
+  it("shows the signed-in account's name in the nav, and nothing without an account", () => {
+    const { store } = makeTestStore({ screen: "home" });
+    const signedIn = render(
+      <AccountContext.Provider value={{ email: "pat@example.com", name: "Pat Doe" }}>
+        <App store={store} />
+      </AccountContext.Provider>,
+    );
+    expect(signedIn.container.querySelector(".qa-home-nav .qa-nav-account")?.textContent).toBe("Pat Doe");
+    signedIn.unmount();
+
+    const { container } = render(<App store={store} />);
+    expect(container.querySelector(".qa-home-nav")).not.toBeNull();
+    expect(container.querySelector(".qa-nav-account")).toBeNull();
+  });
+});

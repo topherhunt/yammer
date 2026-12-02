@@ -41,6 +41,7 @@ function makeStore(
     startCapture?: () => Promise<void>;
     voiceReady?: boolean;
     onSignedOut?: () => void;
+    onReload?: () => void;
   } = {},
 ) {
   const api = new MockApiClient(config.api);
@@ -61,6 +62,7 @@ function makeStore(
     ...(config.startCapture ? { startCapture: config.startCapture } : {}),
     ...(config.voiceReady !== undefined ? { voiceReady: config.voiceReady } : {}),
     ...(config.onSignedOut ? { onSignedOut: config.onSignedOut } : {}),
+    onReload: config.onReload ?? (() => {}),
   });
   return { store, api, stt };
 }
@@ -792,9 +794,7 @@ describe("voice-error channel + capture-start gating", () => {
     store.getState().startMic();
     await flush();
 
-    // The mic was never confirmed: stay in the gate (micStarted false), and the
-    // listening state must NOT lie.
-    expect(store.getState().micStarted).toBe(false);
+    // The mic was never confirmed: the listening state must NOT lie.
     expect(store.getState().app.listening).not.toBe("listening");
     expect(store.getState().app.chat.at(-1)).toMatchObject({ kind: "error" });
     expect(store.getState().lastError).toMatch(/microphone access failed/i);
@@ -806,10 +806,9 @@ describe("voice-error channel + capture-start gating", () => {
 
     store.getState().startMic();
     // Not yet: capture confirmation is async, so no optimistic flip.
-    expect(store.getState().micStarted).toBe(false);
+    expect(store.getState().app.listening).not.toBe("listening");
 
     await flush();
-    expect(store.getState().micStarted).toBe(true);
     expect(store.getState().app.listening).toBe("listening");
   });
 });
@@ -825,15 +824,11 @@ describe("early-tap race (voice pipeline not yet ready)", () => {
 
     // The user taps before the late-bound voice pipeline is ready.
     store.getState().startMic();
-    expect(store.getState().startQueued).toBe(true);
-    expect(store.getState().micStarted).toBe(false);
     expect(store.getState().app.listening).not.toBe("listening");
 
     // The pipeline becomes ready: the queued tap runs and listening actually starts.
     store.getState().setVoiceReady(true);
     await flush();
-    expect(store.getState().startQueued).toBe(false);
-    expect(store.getState().micStarted).toBe(true);
     expect(store.getState().app.listening).toBe("listening");
   });
 });
@@ -1081,5 +1076,58 @@ describe("signOut", () => {
     expect(api.logouts).toBe(0);
     expect(onSignedOut).not.toHaveBeenCalled();
     expect(store.getState().lastError).toMatch(/haven't saved yet/);
+  });
+});
+
+describe("home page and workspace", () => {
+  it("starts on the home page; entering the workspace shows it and starts listening", () => {
+    const { store } = makeStore();
+    expect(store.getState().screen).toBe("home");
+
+    store.getState().enterWorkspace();
+
+    expect(store.getState().screen).toBe("workspace");
+    expect(store.getState().app.listening).toBe("listening");
+  });
+
+  it("go_home mutes and returns to the home page, keeping the session", () => {
+    const { store } = makeStore();
+    store.getState().enterWorkspace();
+    store.getState().dispatch({ type: "edit_text", edits: [{ find: "cat", replace: "dog" }] });
+
+    store.getState().dispatch({ type: "go_home" });
+
+    expect(store.getState().screen).toBe("home");
+    expect(store.getState().app.listening).toBe("muted");
+    expect(store.getState().app.activeDocument?.text).toBe("the dog sat");
+  });
+
+  it("reload_page saves pending edits, then reloads", async () => {
+    const onReload = vi.fn();
+    const { store, api } = makeStore({ onReload });
+    store.getState().dispatch({ type: "edit_text", edits: [{ find: "cat", replace: "dog" }] });
+
+    store.getState().dispatch({ type: "reload_page" });
+    await vi.waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
+
+    expect(api.persistedVersions.map((v) => v.fullText)).toEqual(["the dog sat"]);
+  });
+
+  it("reload_page does not reload, and says why, when an edit could not be saved", async () => {
+    const onReload = vi.fn();
+    const { store } = makeStore({
+      onReload,
+      api: {
+        persistFailer: () => {
+          throw new Error("network down");
+        },
+      },
+    });
+    store.getState().dispatch({ type: "edit_text", edits: [{ find: "cat", replace: "dog" }] });
+
+    store.getState().dispatch({ type: "reload_page" });
+    await vi.waitFor(() => expect(store.getState().lastError).toMatch(/Reloading the page failed: .*haven't saved yet/));
+
+    expect(onReload).not.toHaveBeenCalled();
   });
 });

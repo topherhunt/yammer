@@ -279,6 +279,29 @@ describe("set_listening", () => {
   });
 });
 
+describe("go_home / reload_page", () => {
+  it("go_home mutes (releasing the mic, no wake word) and shows the home page", () => {
+    const { state, effects } = applyAction(
+      docState("x", { listening: "listening" }),
+      { type: "go_home" },
+      makeCtx("ai"),
+    );
+    expect(state.listening).toBe("muted");
+    expect(effects).toEqual([
+      { type: "set_listening", state: "muted" },
+      { type: "play_sfx", sound: "mute" },
+      { type: "show_home" },
+    ]);
+  });
+
+  it("reload_page leaves state alone and asks the edge to reload", () => {
+    const before = docState("x", { listening: "listening" });
+    const { state, effects } = applyAction(before, { type: "reload_page" }, makeCtx("ai"));
+    expect(state).toBe(before);
+    expect(effects).toEqual([{ type: "reload_page" }]);
+  });
+});
+
 describe("open_dialog", () => {
   it("opens the load dialog and persists a changed sort", () => {
     const { state, effects } = applyAction(

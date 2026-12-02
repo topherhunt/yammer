@@ -34,7 +34,7 @@ const cmdTypes = (commands: ListeningCommand[]) => commands.map((c) => c.type);
 /** Drive the machine into a live listening/silent state past the tap gate. */
 const listening: ListeningState = fold([{ type: "START" }]).state;
 
-describe("tap-to-start gate", () => {
+describe("first start", () => {
   it("START moves idle -> listening and opens capture", () => {
     const { state, commands } = fold([{ type: "START" }]);
     expect(state.mode).toBe("listening");
