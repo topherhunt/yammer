@@ -8,6 +8,7 @@ import { scrollCommandTop } from "../util/scroll";
 import { useAppStore, useStoreApi } from "../store/context";
 import { useAccount } from "../account";
 import { ScrollIndicator } from "./ScrollIndicator";
+import { COMMANDS_INTRO, CommandList, WakeWordCallout } from "./ThingsToSay";
 
 // Modal host for the four dialogs (menu / help / load / history). Fully
 // mouse+keyboard operable: Escape and backdrop-click close, every option is a
@@ -230,10 +231,12 @@ export function DialogHost() {
   if (openDialog === "help") {
     return (
       <DialogFrame key="help" title="Help" qa="qa-dialog-help" onClose={close} bodyRef={bodyRef}>
-        <div className="qa-help-body space-y-2 text-sm text-gray-600 dark:text-slate-300">
-          <p>Speak naturally to write, edit, navigate, or research. What you say is interpreted as a command -- dictation is just one kind.</p>
-          <p>Say an explicit phrase like "stop listening" to pause; say "Yammer, wake up" to resume. Every control here also works with mouse and keyboard.</p>
-          <p>Say "go back to the home page" to leave the workspace and turn the microphone fully off, so your phone's voice assistant can hear you again. Your chat stays where you left it. Or say "refresh the page" to reload Yammer from scratch.</p>
+        <div className="qa-help-body flex flex-col gap-4 text-sm text-gray-600 dark:text-slate-300">
+          <p>
+            {COMMANDS_INTRO} Every control here also works with mouse and keyboard.
+          </p>
+          <WakeWordCallout />
+          <CommandList />
         </div>
       </DialogFrame>
     );

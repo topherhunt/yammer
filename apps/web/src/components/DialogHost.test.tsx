@@ -6,6 +6,7 @@ import { DialogHost } from "./DialogHost";
 import { useStoreApi } from "../store/context";
 import { renderWithStore } from "../test/render";
 import { AccountContext } from "../account";
+import { COMMAND_GROUPS } from "./ThingsToSay";
 
 const v0 = createVersion({
   id: "v0",
@@ -173,6 +174,12 @@ describe("DialogHost menu", () => {
       expect(icon.getAttribute("aria-hidden")).toBe("true");
     }
     expect(container.querySelector(".qa-menu-help")?.textContent).toBe("Help");
+  });
+
+  it("help lists the same things you can say as the home page, with the wake word", () => {
+    const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "help" } });
+    expect(container.querySelectorAll(".qa-dialog-help .qa-command-group")).toHaveLength(COMMAND_GROUPS.length);
+    expect(container.querySelector(".qa-dialog-help .qa-wake-word")?.textContent).toContain("Yammer, wake up");
   });
 
   const DOC_ITEMS = [".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"];

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useStoreApi } from "../store/context";
 import { DialogHost } from "../components/DialogHost";
 import { AccountName, MenuToggle } from "../components/NavItems";
+import { COMMANDS_INTRO, CommandCards, WakeWordCallout } from "../components/ThingsToSay";
 
 // The home page: where every page load starts, and where "go back to the home
 // page" returns with the mic released. Signed out, AuthGate shows it with log-in
@@ -24,64 +25,6 @@ const STEPS = [
   { icon: "bi-mic-fill", title: "You speak", body: "Say what you want, in your own words." },
   { icon: "bi-stars", title: "Yammer understands", body: "AI reads what you said alongside your document and works out what you mean." },
   { icon: "bi-check2-circle", title: "It happens", body: "The edit lands in your document, highlighted, or the answer appears in the chat." },
-];
-
-// Tone classes are whole literal strings so Tailwind's scanner finds them.
-const FEATURES = [
-  {
-    icon: "bi-universal-access",
-    tone: "bg-rose-100 text-rose-500 dark:bg-rose-400/15 dark:text-rose-300",
-    title: "Hands-free, start to finish",
-    body: "Create, open, edit, and save documents by voice alone. Mouse and keyboard work too, but you never need them.",
-  },
-  {
-    icon: "bi-chat-heart-fill",
-    tone: "bg-violet-100 text-violet-500 dark:bg-violet-400/15 dark:text-violet-300",
-    title: "Talk, don't just dictate",
-    body: "Say it the way you'd say it to a person. Dictating text is just one of the things you can ask for.",
-  },
-  {
-    icon: "bi-magic",
-    tone: "bg-sky-100 text-sky-500 dark:bg-sky-400/15 dark:text-sky-300",
-    title: "Edit by describing",
-    body: "\"Make the second paragraph warmer\" or \"fix that last sentence\". New edits glow yellow, then fade.",
-  },
-  {
-    icon: "bi-clock-history",
-    tone: "bg-amber-100 text-amber-500 dark:bg-amber-400/15 dark:text-amber-300",
-    title: "Every edit is kept",
-    body: "Each change is saved in the document's history. Say \"undo that\", or ask for an earlier version back.",
-  },
-  {
-    icon: "bi-search-heart",
-    tone: "bg-emerald-100 text-emerald-500 dark:bg-emerald-400/15 dark:text-emerald-300",
-    title: "Research out loud",
-    body: "Ask a question and Yammer searches the web, reads pages, and remembers its sources for later.",
-  },
-  {
-    icon: "bi-folder2-open",
-    tone: "bg-teal-100 text-teal-500 dark:bg-teal-400/15 dark:text-teal-300",
-    title: "Find any document",
-    body: "\"Open my letter to Sam\" or \"the one I wrote last Tuesday\": ask by name or by date.",
-  },
-  {
-    icon: "bi-pause-circle-fill",
-    tone: "bg-indigo-100 text-indigo-500 dark:bg-indigo-400/15 dark:text-indigo-300",
-    title: "Pause, wake, or step away",
-    body: "\"Stop listening\" pauses until you say \"Yammer, wake up\". \"Go back to the home page\" turns the mic fully off.",
-  },
-  {
-    icon: "bi-box-arrow-up",
-    tone: "bg-lime-100 text-lime-600 dark:bg-lime-400/15 dark:text-lime-300",
-    title: "Take it with you",
-    body: "Copy a document, or download it as Markdown or a Word file.",
-  },
-  {
-    icon: "bi-piggy-bank-fill",
-    tone: "bg-pink-100 text-pink-500 dark:bg-pink-400/15 dark:text-pink-300",
-    title: "Spending in plain sight",
-    body: "A meter shows what each document has cost, and a daily cap means no surprises.",
-  },
 ];
 
 export function HomeLayout({
@@ -131,6 +74,7 @@ export function HomeContent({ cta }: { cta: ReactNode }) {
           Yammer is a writing workspace you run by talking. Draft, edit, find your documents, and research the web, all without lifting a finger.
         </p>
         <div className="mt-2 flex flex-col items-center gap-3">{cta}</div>
+        <WakeWordCallout />
       </section>
 
       <section className="w-full">
@@ -149,20 +93,9 @@ export function HomeContent({ cta }: { cta: ReactNode }) {
       </section>
 
       <section className="w-full">
-        <h2 className="mb-6 text-center text-2xl font-semibold">What you can do</h2>
-        <ul className="qa-home-features grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f) => (
-            <li key={f.title} className="flex gap-4 rounded-xl border border-gray-200 p-5 dark:border-slate-700">
-              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl ${f.tone}`}>
-                <i className={`bi ${f.icon}`} aria-hidden="true" />
-              </span>
-              <div className="flex flex-col gap-1">
-                <h3 className="font-semibold">{f.title}</h3>
-                <p className="text-sm text-gray-600 dark:text-slate-300">{f.body}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <h2 className="mb-2 text-center text-2xl font-semibold">Things you can say</h2>
+        <p className="mb-6 text-center text-gray-600 dark:text-slate-300">{COMMANDS_INTRO}</p>
+        <CommandCards />
       </section>
 
       <footer className="flex gap-4 text-sm text-gray-500 dark:text-slate-400">

@@ -34,7 +34,7 @@ describe("AuthGate", () => {
     const { container } = renderGate();
     await waitFor(() => expect(container.querySelector(".qa-signin")).not.toBeNull());
     expect(container.querySelector(".qa-app-content")).toBeNull();
-    expect(container.querySelector(".qa-home-page .qa-home-features")).not.toBeNull();
+    expect(container.querySelector(".qa-home-page .qa-commands")).not.toBeNull();
     expect(container.querySelector(".qa-enter-workspace")).toBeNull();
     expect((container.querySelector(".qa-signin") as HTMLAnchorElement).getAttribute("href")).toBe("/auth/google");
     expect(container.querySelector(".qa-home-nav .qa-nav-login")).not.toBeNull();

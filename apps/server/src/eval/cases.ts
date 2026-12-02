@@ -978,6 +978,80 @@ export const cases: EvalCase[] = [
       ensureAbsent(actions, "go_home", "refresh must not go_home instead");
     },
   },
+  // The home page's "Things you can say" examples (apps/web/src/components/ThingsToSay.tsx) not covered elsewhere.
+  {
+    name: "'stop listening' pauses listening",
+    docText: "Working on the introduction paragraph.",
+    transcript: "Stop listening.",
+    assert: ({ actions }) => {
+      const listen = pick(actions, "set_listening");
+      ensure(listen.state === "paused", `expected paused, got "${listen.state}"`);
+    },
+  },
+  {
+    name: "spoken 'comma' and 'period' become punctuation, not words",
+    docText: "Dear Sam,",
+    transcript: "New line: I went to the store comma and then I came home period",
+    assert: ({ actions }) => {
+      const ins = pick(actions, "insert_text");
+      ensure(has(ins.text, "store, and then I came home."), `expected "store, and then I came home."; got "${ins.text}"`);
+      ensure(!has(ins.text, "comma") && !has(ins.text, "period"), `the punctuation words must not be typed out; got "${ins.text}"`);
+    },
+  },
+  {
+    name: "'add a sentence at the end about X' writes a sentence about X at the end",
+    docText: "Summer plans.\n\nWe want to visit family in July.",
+    transcript: "Add a sentence at the end about our trip to Maine.",
+    assert: ({ actions }) => {
+      const ins = pick(actions, "insert_text");
+      ensure(ins.position === "end", `expected position "end", got ${JSON.stringify(ins.position)}`);
+      ensure(has(ins.text, "Maine"), `the sentence should be about Maine; got "${ins.text}"`);
+    },
+  },
+  {
+    name: "'make the second paragraph warmer' edits only the second paragraph",
+    docText: "Hi Jordan,\n\nYour request has been received. It will be processed in due course.\n\nRegards, Pat",
+    transcript: "Make the second paragraph warmer.",
+    assert: ({ actions }) => {
+      const edit = pick(actions, "edit_text");
+      const second = "Your request has been received. It will be processed in due course.";
+      ensure(
+        edit.edits.every((e) => e.find.trim().length > 0 && second.includes(e.find)),
+        `every edit must anchor inside the second paragraph; got ${JSON.stringify(edit.edits)}`,
+      );
+    },
+  },
+  {
+    name: "'put the cursor at the end of the first paragraph' places the cursor there without editing",
+    docText: "The first paragraph ends here.\n\nThe second paragraph follows.",
+    transcript: "Put the cursor at the end of the first paragraph.",
+    assert: ({ actions }) => {
+      const cursor = pick(actions, "place_cursor");
+      ensure(
+        typeof cursor.position === "object" && "The first paragraph ends here.".endsWith(cursor.position.afterFind),
+        `the cursor should land just after "ends here."; got ${JSON.stringify(cursor.position)}`,
+      );
+      ensureNoMutation(actions);
+    },
+  },
+  {
+    name: "'switch to dark mode' sets the dark theme",
+    docText: "A draft open while the user changes a preference.",
+    transcript: "Switch to dark mode.",
+    assert: ({ actions }) => {
+      const settings = pick(actions, "update_settings");
+      ensure(settings.theme === "dark", `expected theme "dark", got ${JSON.stringify(settings)}`);
+    },
+  },
+  {
+    name: "'turn off sound effects' disables sound effects",
+    docText: "A draft open while the user changes a preference.",
+    transcript: "Turn off sound effects.",
+    assert: ({ actions }) => {
+      const settings = pick(actions, "update_settings");
+      ensure(settings.sfxEnabled === false, `expected sfxEnabled false, got ${JSON.stringify(settings)}`);
+    },
+  },
   ...WEB_CASES,
   {
     name: "an ambiguous request asks a question (chatMessage) AND makes no guessed edit",

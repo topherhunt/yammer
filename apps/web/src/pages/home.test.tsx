@@ -5,6 +5,7 @@ import { App } from "../App";
 import { AccountContext } from "../account";
 import { makeTestStore } from "../test/render";
 import { ENTER_LABELS } from "./home";
+import { COMMAND_GROUPS } from "../components/ThingsToSay";
 
 const openDoc: Partial<AppState> = {
   activeDocument: { id: "d1", name: "Doc", text: "the cat sat", currentVersionId: "v0", currentSeq: 0 },
@@ -18,9 +19,21 @@ describe("home page", () => {
     const { store } = makeTestStore({ initial: openDoc, screen: "home" });
     const { container } = render(<App store={store} />);
 
-    expect(container.querySelector(".qa-home-page .qa-home-features")).not.toBeNull();
+    expect(container.querySelector(".qa-home-page .qa-commands")).not.toBeNull();
     expect(container.querySelector(".qa-app-shell")).toBeNull();
     expect(ENTER_LABELS).toContain(container.querySelector(".qa-enter-workspace")?.textContent);
+  });
+
+  it("lists every group of things you can say, and teaches the wake word", () => {
+    const { store } = makeTestStore({ screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    const groups = container.querySelectorAll(".qa-home-page .qa-commands .qa-command-group");
+    expect(groups).toHaveLength(COMMAND_GROUPS.length);
+    groups.forEach((group, i) => {
+      expect(group.querySelectorAll(".qa-command-example")).toHaveLength(COMMAND_GROUPS[i]!.examples.length);
+    });
+    expect(container.querySelector(".qa-home-page .qa-wake-word")?.textContent).toContain("Yammer, wake up");
   });
 
   it("the enter button shows the workspace and starts listening", () => {

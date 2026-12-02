@@ -237,7 +237,7 @@ Because he's watching the document, not the indicator, sound carries the state c
 - Short, non-intrusive, and behind a volume/mute-SFX setting. Preloaded audio buffers so there's no playback lag.
 
 ### Enabling the mic (the home page)
-Browsers require a user gesture before `getUserMedia`, so every page load opens on a static **home page** (nav, hero, feature walkthrough) whose big enter button (label picked at random from a pool) is that gesture: one tap grants mic permission, shows the workspace, and starts continuous listening; from then on the mic never stops while the tab is foregrounded. This is the single required physical interaction. Signed out, the same page shows "Log in with Google" in the button's place.
+Browsers require a user gesture before `getUserMedia`, so every page load opens on a static **home page** (nav, hero, a "Things you can say" catalog shared with the Help dialog, a wake-word callout) whose big enter button (label picked at random from a pool) is that gesture: one tap grants mic permission, shows the workspace, and starts continuous listening; from then on the mic never stops while the tab is foregrounded. This is the single required physical interaction. Signed out, the same page shows "Log in with Google" in the button's place.
 
 While Yammer holds the mic, the phone's own voice assistant (Siri) can't hear the user, so two voice commands leave: **`go_home`** ("go back to the home page") mutes, releasing the mic fully, and shows the home page without a reload, so the chat and open document survive; **`reload_page`** ("refresh the page") reloads once every edit has saved, landing on the home page. Both exist so the primary user can try which works better with Siri.
 
