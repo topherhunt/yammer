@@ -100,7 +100,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     fg: "text-indigo-500 dark:text-indigo-300",
     title: "The microphone",
     examples: ["Stop listening.", "Hold on, I'm talking to my wife.", "Go back to the home page.", "Refresh the page."],
-    note: "A plain \"stop\" while you're dictating won't pause. Going home turns the mic fully off so your phone's assistant can hear you; refreshing reloads Yammer from scratch.",
+    note: "Pausing takes a clear request like \"stop listening\"; a bare \"stop\" only halts what Yammer is doing. Going home turns the mic fully off so your phone's assistant can hear you; refreshing reloads Yammer from scratch.",
   },
   {
     icon: "bi-chat-heart-fill",
