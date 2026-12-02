@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useStoreApi } from "../store/context";
 import { DialogHost } from "../components/DialogHost";
+import { Brand } from "../components/Brand";
 import { AccountName, MenuToggle } from "../components/NavItems";
 import { Notice } from "../components/Notice";
 import { COMMANDS_INTRO, CommandCards, WakeWordCallout } from "../components/ThingsToSay";
@@ -18,8 +19,8 @@ export const ENTER_LABELS = [
   "Start yammering",
   "Let's write something",
   "Warm up the mic",
-  "Roll up my sleeves",
-  "Clear my throat",
+  "Let's dive in",
+  "Get it rolling",
 ];
 
 const STEPS = [
@@ -43,12 +44,7 @@ export function HomeLayout({
   brandHref?: string;
   children: ReactNode;
 }) {
-  const brand = (
-    <>
-      <i className="qa-rainbow bi bi-megaphone-fill" aria-hidden="true" />
-      Yammer
-    </>
-  );
+  const brand = <Brand />;
   return (
     <div className="qa-home-page h-screen overflow-y-auto bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
       <nav className="qa-home-nav sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-gray-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
@@ -77,10 +73,11 @@ export function HomeContent({ cta }: { cta: ReactNode }) {
   return (
     <main className="mx-auto flex max-w-5xl flex-col items-center gap-16 px-6 py-12">
       <section className="flex flex-col items-center gap-5 text-center">
-        <i className="qa-rainbow bi bi-megaphone-fill text-6xl" aria-hidden="true" />
+        <img src="/favicon.svg" alt="" className="qa-hero-icon h-16 w-16" />
+        {/* The rainbow megaphone, kept for reuse: <i className="qa-rainbow bi bi-megaphone-fill text-6xl" aria-hidden="true" /> */}
         <h1 className="text-4xl font-semibold sm:text-5xl">Write with your voice</h1>
         <p className="max-w-xl text-lg text-gray-600 dark:text-slate-300">
-          Yammer is a writing workspace you run by talking. Draft, edit, find your documents, and research the web, all without lifting a finger.
+          Yammer is an AI-powered hands-free writing workspace you run by talking. Draft, edit, find your documents, and research the web.
         </p>
         <div className="mt-2 flex flex-col items-center gap-3">{cta}</div>
         <WakeWordCallout />

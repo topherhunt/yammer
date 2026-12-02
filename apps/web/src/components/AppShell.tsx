@@ -3,6 +3,7 @@ import { useAppStore, useStoreApi } from "../store/context";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentPanel } from "./DocumentPanel";
 import { MicButton } from "./MicButton";
+import { Brand } from "./Brand";
 import { AccountName, MenuToggle } from "./NavItems";
 import { DialogHost } from "./DialogHost";
 import { Notice } from "./Notice";
@@ -24,8 +25,7 @@ export function AppShell() {
         <div className="flex shrink-0 items-center gap-2">
           <MenuToggle />
           <span className="qa-app-title flex items-center gap-1.5 font-semibold">
-            <i className="qa-app-logo qa-rainbow bi bi-megaphone-fill" aria-hidden="true" />
-            Yammer
+            <Brand />
           </span>
         </div>
         <div className="flex min-w-0 items-center gap-3">

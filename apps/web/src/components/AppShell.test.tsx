@@ -5,14 +5,16 @@ import { renderWithStore } from "../test/render";
 import { AccountContext } from "../account";
 
 describe("AppShell header", () => {
-  it("leads the Yammer title with a decorative, rainbow-animated megaphone icon", () => {
+  it("leads the Yammer title with the decorative favicon, then the name as rainbow letters staggered by index", () => {
     const { container } = renderWithStore(<AppShell />);
     const title = container.querySelector(".qa-app-title") as HTMLElement;
-    const icon = title.firstElementChild as HTMLElement;
-    expect(icon.classList.contains("qa-app-logo")).toBe(true);
-    expect(icon.classList.contains("bi-megaphone-fill")).toBe(true);
-    expect(icon.classList.contains("qa-rainbow")).toBe(true);
-    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    const icon = title.firstElementChild as HTMLImageElement;
+    expect(icon.classList.contains("qa-brand-icon")).toBe(true);
+    expect(icon.getAttribute("src")).toBe("/favicon.svg");
+    expect(icon.getAttribute("alt")).toBe("");
+    const letters = [...title.querySelectorAll(".qa-brand-name .qa-rainbow-letter")] as HTMLElement[];
+    expect(letters.map((l) => l.textContent).join("")).toBe("Yammer");
+    expect(letters.map((l) => l.style.getPropertyValue("--i"))).toEqual(["0", "1", "2", "3", "4", "5"]);
     expect(title.textContent?.trim()).toBe("Yammer");
   });
 

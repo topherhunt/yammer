@@ -2,8 +2,19 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Typed so .qa-rainbow can animate it; an unregistered custom property only jumps. */
+/* Typed so .qa-rainbow and .qa-rainbow-letter can animate them; an unregistered
+   custom property only jumps. */
 @property --qa-hue {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --qa-sat {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --qa-light {
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
@@ -112,7 +123,7 @@
     transition: background-color 0.4s linear;
   }
 
-  /* Pastel color that drifts slowly around the hue wheel (the navbar logo).
+  /* Pastel color that drifts slowly around the hue wheel.
      Animating a registered --qa-hue keeps saturation even; interpolating between
      color stops would gray out between them. Deeper in light mode for contrast. */
   .qa-rainbow {
@@ -129,9 +140,47 @@
     }
   }
 
+  /* One letter of the nav-bar name. Each starts in the text color, fades into the
+     pastel rainbow 0.4s after the letter before it (backwards fill holds the start
+     color during that delay), then drifts around the hue wheel at half the
+     .qa-rainbow speed, 2s ahead of the letter before it. --i is the letter index.
+     The intro keyframes have no `to`, so they end on the mode's own sat/light. */
+  .qa-rainbow-letter {
+    --qa-sat: 75;
+    --qa-light: 62;
+    color: hsl(var(--qa-hue) calc(var(--qa-sat) * 1%) calc(var(--qa-light) * 1%));
+    animation:
+      qa-rainbow-hue 40s linear infinite,
+      qa-rainbow-intro-light 3s ease-in-out backwards;
+    animation-delay: calc(var(--i) * -2s), calc(1s + var(--i) * 0.4s);
+  }
+  .dark .qa-rainbow-letter {
+    --qa-sat: 85;
+    --qa-light: 78;
+    animation-name: qa-rainbow-hue, qa-rainbow-intro-dark;
+  }
+
+  /* From the light theme's gray-900 text, and the dark theme's white. */
+  @keyframes qa-rainbow-intro-light {
+    from {
+      --qa-sat: 0;
+      --qa-light: 11;
+    }
+  }
+  @keyframes qa-rainbow-intro-dark {
+    from {
+      --qa-sat: 0;
+      --qa-light: 100;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .qa-rainbow {
       animation: none;
+    }
+    .qa-rainbow-letter {
+      animation: none;
+      color: inherit;
     }
   }
 
