@@ -166,7 +166,7 @@ describe("DialogHost menu", () => {
   it("leads every menu item with a decorative icon before its label", () => {
     const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu" } });
     const items = Array.from(container.querySelectorAll(".qa-dialog-menu .qa-dialog-body button"));
-    expect(items.length).toBe(9);
+    expect(items.length).toBe(10);
     for (const item of items) {
       const icon = item.firstElementChild as HTMLElement;
       expect(icon.classList.contains("qa-menu-icon")).toBe(true);
@@ -180,6 +180,14 @@ describe("DialogHost menu", () => {
     const { container } = renderWithStore(<DialogHost />, { initial: { openDialog: "help" } });
     expect(container.querySelectorAll(".qa-dialog-help .qa-command-group")).toHaveLength(COMMAND_GROUPS.length);
     expect(container.querySelector(".qa-dialog-help .qa-wake-word")?.textContent).toContain("Yammer, wake up");
+  });
+
+  it("'Back to the home page' shows the home page with the mic muted and the menu closed", () => {
+    const { container, store } = renderWithStore(<DialogHost />, { initial: { openDialog: "menu", listening: "listening" } });
+    fireEvent.click(container.querySelector(".qa-menu-home") as HTMLButtonElement);
+    expect(store.getState().screen).toBe("home");
+    expect(store.getState().app.listening).toBe("muted");
+    expect(store.getState().app.openDialog).toBeNull();
   });
 
   const DOC_ITEMS = [".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"];

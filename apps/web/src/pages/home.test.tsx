@@ -70,7 +70,7 @@ describe("home page", () => {
 
     fireEvent.click(container.querySelector(".qa-home-nav .qa-menu-button") as HTMLButtonElement);
     const button = (qa: string) => container.querySelector(`.qa-dialog-menu ${qa}`) as HTMLButtonElement;
-    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"]) {
+    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx", ".qa-menu-home"]) {
       expect(button(qa).disabled).toBe(true);
     }
     for (const qa of [".qa-menu-diagnostics", ".qa-menu-settings", ".qa-menu-help"]) expect(button(qa).disabled).toBe(false);

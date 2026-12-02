@@ -28,6 +28,7 @@ const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; nee
   { label: "Download diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
   { label: "Settings", icon: "bi-gear", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
   { label: "Help", icon: "bi-question-circle", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
+  { label: "Back to the home page", icon: "bi-house", action: { type: "go_home" }, qa: "qa-menu-home", needs: "workspace" },
 ];
 
 const THEMES: { key: Theme; label: string }[] = [
