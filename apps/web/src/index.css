@@ -143,7 +143,9 @@
   /* One letter of the nav-bar name. Each starts in the text color, fades into the
      pastel rainbow 0.4s after the letter before it (backwards fill holds the start
      color during that delay), then drifts around the hue wheel at half the
-     .qa-rainbow speed, 2s ahead of the letter before it. --i is the letter index.
+     .qa-rainbow speed, 2s behind the letter before it so the colors travel
+     rightward. --i is the letter index; the hue delays stay negative (no letter
+     parks on hue 0 waiting) for the six letters of "Yammer".
      The intro keyframes have no `to`, so they end on the mode's own sat/light. */
   .qa-rainbow-letter {
     --qa-sat: 75;
@@ -152,7 +154,7 @@
     animation:
       qa-rainbow-hue 40s linear infinite,
       qa-rainbow-intro-light 3s ease-in-out backwards;
-    animation-delay: calc(var(--i) * -2s), calc(1s + var(--i) * 0.4s);
+    animation-delay: calc(var(--i) * 2s - 12s), calc(1s + var(--i) * 0.4s);
   }
   .dark .qa-rainbow-letter {
     --qa-sat: 85;
