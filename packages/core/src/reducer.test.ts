@@ -280,13 +280,14 @@ describe("set_listening", () => {
 });
 
 describe("go_home / reload_page", () => {
-  it("go_home mutes (releasing the mic, no wake word) and shows the home page", () => {
+  it("go_home mutes (releasing the mic, no wake word), closes any dialog, and shows the home page", () => {
     const { state, effects } = applyAction(
-      docState("x", { listening: "listening" }),
+      docState("x", { listening: "listening", openDialog: "history" }),
       { type: "go_home" },
       makeCtx("ai"),
     );
     expect(state.listening).toBe("muted");
+    expect(state.openDialog).toBeNull();
     expect(effects).toEqual([
       { type: "set_listening", state: "muted" },
       { type: "play_sfx", sound: "mute" },

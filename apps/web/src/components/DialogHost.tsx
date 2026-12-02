@@ -14,15 +14,16 @@ import { ScrollIndicator } from "./ScrollIndicator";
 // native button. Each option maps to exactly one Action dispatched through the
 // reducer -- the same actions the LLM would emit by voice.
 
-// `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com). `needsDocument`
-// items are disabled while no document is open.
-const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; needsDocument?: boolean }[] = [
-  { label: "New document", icon: "bi-file-earmark-plus", action: { type: "new_document" }, qa: "qa-menu-new" },
-  { label: "Load document", icon: "bi-folder2-open", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load" },
-  { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history", needsDocument: true },
-  { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy", needsDocument: true },
-  { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md", needsDocument: true },
-  { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx", needsDocument: true },
+// `icon` is a Bootstrap Icons class (https://icons.getbootstrap.com). Items that
+// `need` the workspace are disabled on the home page; those that need a document,
+// also while no document is open.
+const MENU_ITEMS: { label: string; icon: string; action: Action; qa: string; needs?: "workspace" | "document" }[] = [
+  { label: "New document", icon: "bi-file-earmark-plus", action: { type: "new_document" }, qa: "qa-menu-new", needs: "workspace" },
+  { label: "Load document", icon: "bi-folder2-open", action: { type: "open_dialog", dialog: "load" }, qa: "qa-menu-load", needs: "workspace" },
+  { label: "Edit history", icon: "bi-clock-history", action: { type: "open_dialog", dialog: "history" }, qa: "qa-menu-history", needs: "document" },
+  { label: "Copy document", icon: "bi-clipboard", action: { type: "copy_document" }, qa: "qa-menu-copy", needs: "document" },
+  { label: "Download .md", icon: "bi-markdown", action: { type: "download_document", format: "md" }, qa: "qa-menu-download-md", needs: "document" },
+  { label: "Download .docx", icon: "bi-file-earmark-word", action: { type: "download_document", format: "docx" }, qa: "qa-menu-download-docx", needs: "document" },
   { label: "Download diagnostic log", icon: "bi-bug", action: { type: "download_diagnostics" }, qa: "qa-menu-diagnostics" },
   { label: "Settings", icon: "bi-gear", action: { type: "open_dialog", dialog: "settings" }, qa: "qa-menu-settings" },
   { label: "Help", icon: "bi-question-circle", action: { type: "open_dialog", dialog: "help" }, qa: "qa-menu-help" },
@@ -155,6 +156,7 @@ export function DialogHost() {
   const openDialog = useAppStore((s) => s.app.openDialog);
   const documents = useAppStore((s) => s.app.documents);
   const hasDocument = useAppStore((s) => s.app.activeDocument !== null);
+  const onHome = useAppStore((s) => s.screen === "home");
   const history = useAppStore((s) => s.app.history);
   const loadSort = useAppStore((s) => s.app.settings.loadDocSort);
   const settings = useAppStore((s) => s.app.settings);
@@ -208,7 +210,7 @@ export function DialogHost() {
             <button
               key={item.qa}
               type="button"
-              disabled={item.needsDocument && !hasDocument}
+              disabled={item.needs !== undefined && (onHome || (item.needs === "document" && !hasDocument))}
               className={cx(
                 item.qa,
                 itemClass,

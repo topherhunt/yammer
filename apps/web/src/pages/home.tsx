@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { useAccount } from "../account";
 import { useStoreApi } from "../store/context";
+import { DialogHost } from "../components/DialogHost";
+import { AccountName, MenuToggle } from "../components/NavItems";
 
 // The home page: where every page load starts, and where "go back to the home
 // page" returns with the mic released. Signed out, AuthGate shows it with log-in
@@ -83,7 +84,17 @@ const FEATURES = [
   },
 ];
 
-export function HomeLayout({ navRight, onBrand, children }: { navRight: ReactNode; onBrand?: () => void; children: ReactNode }) {
+export function HomeLayout({
+  navLeft,
+  navRight,
+  onBrand,
+  children,
+}: {
+  navLeft?: ReactNode;
+  navRight: ReactNode;
+  onBrand?: () => void;
+  children: ReactNode;
+}) {
   const brand = (
     <>
       <i className="qa-rainbow bi bi-megaphone-fill" aria-hidden="true" />
@@ -93,13 +104,16 @@ export function HomeLayout({ navRight, onBrand, children }: { navRight: ReactNod
   return (
     <div className="qa-home-page h-screen overflow-y-auto bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
       <nav className="qa-home-nav sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-gray-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
-        {onBrand ? (
-          <button type="button" className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold" onClick={onBrand}>
-            {brand}
-          </button>
-        ) : (
-          <span className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold">{brand}</span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {navLeft}
+          {onBrand ? (
+            <button type="button" className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold" onClick={onBrand}>
+              {brand}
+            </button>
+          ) : (
+            <span className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold">{brand}</span>
+          )}
+        </div>
         {navRight}
       </nav>
       {children}
@@ -163,15 +177,15 @@ export function HomeContent({ cta }: { cta: ReactNode }) {
   );
 }
 
-/** The signed-in home page. */
+/** The signed-in home page, with the workspace's menu (its workspace items dimmed). */
 export function HomePage() {
   const api = useStoreApi();
-  const account = useAccount();
   // Picked once per visit, so it doesn't change under the user mid-read.
   const [label] = useState(() => ENTER_LABELS[Math.floor(Math.random() * ENTER_LABELS.length)]!);
 
   return (
-    <HomeLayout navRight={account && <span className="qa-nav-account truncate text-sm text-gray-500 dark:text-slate-400">{account.name}</span>}>
+    <HomeLayout navLeft={<MenuToggle />} navRight={<AccountName />}>
+      <DialogHost />
       <HomeContent
         cta={
           <>

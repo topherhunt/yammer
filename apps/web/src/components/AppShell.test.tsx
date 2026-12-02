@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { act, fireEvent } from "@testing-library/react";
 import { AppShell } from "./AppShell";
 import { renderWithStore } from "../test/render";
+import { AccountContext } from "../account";
 
 describe("AppShell header", () => {
   it("leads the Yammer title with a decorative, rainbow-animated megaphone icon", () => {
@@ -13,6 +14,19 @@ describe("AppShell header", () => {
     expect(icon.classList.contains("qa-rainbow")).toBe(true);
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(title.textContent?.trim()).toBe("Yammer");
+  });
+
+  it("shows the signed-in account's name, and nothing without an account", () => {
+    const signedIn = renderWithStore(
+      <AccountContext.Provider value={{ email: "pat@example.com", name: "Pat Doe" }}>
+        <AppShell />
+      </AccountContext.Provider>,
+    );
+    expect(signedIn.container.querySelector(".qa-app-header .qa-nav-account")?.textContent).toBe("Pat Doe");
+    signedIn.unmount();
+
+    const { container } = renderWithStore(<AppShell />);
+    expect(container.querySelector(".qa-nav-account")).toBeNull();
   });
 });
 

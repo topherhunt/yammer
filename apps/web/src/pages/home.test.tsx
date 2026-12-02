@@ -50,6 +50,22 @@ describe("home page", () => {
     expect(store.getState().app.listening).toBe("listening");
   });
 
+  it("opens the menu from the nav, with the workspace items disabled and settings, help, and diagnostics enabled", () => {
+    // A document is open behind the home page; its items still don't apply here.
+    const { store } = makeTestStore({ initial: openDoc, screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    fireEvent.click(container.querySelector(".qa-home-nav .qa-menu-button") as HTMLButtonElement);
+    const button = (qa: string) => container.querySelector(`.qa-dialog-menu ${qa}`) as HTMLButtonElement;
+    for (const qa of [".qa-menu-new", ".qa-menu-load", ".qa-menu-history", ".qa-menu-copy", ".qa-menu-download-md", ".qa-menu-download-docx"]) {
+      expect(button(qa).disabled).toBe(true);
+    }
+    for (const qa of [".qa-menu-diagnostics", ".qa-menu-settings", ".qa-menu-help"]) expect(button(qa).disabled).toBe(false);
+
+    fireEvent.click(button(".qa-menu-settings"));
+    expect(container.querySelector(".qa-home-page .qa-dialog-settings .qa-settings-signout")).not.toBeNull();
+  });
+
   it("shows the signed-in account's name in the nav, and nothing without an account", () => {
     const { store } = makeTestStore({ screen: "home" });
     const signedIn = render(

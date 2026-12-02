@@ -3,6 +3,7 @@ import { useAppStore, useStoreApi } from "../store/context";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentPanel } from "./DocumentPanel";
 import { MicButton } from "./MicButton";
+import { AccountName, MenuToggle } from "./NavItems";
 import { DialogHost } from "./DialogHost";
 import { VoiceToast } from "./VoiceToast";
 
@@ -18,45 +19,41 @@ export function AppShell() {
 
   return (
     <div className="qa-app-shell flex h-screen flex-col bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
-      <header className="qa-app-header flex items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-slate-800">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="Open menu"
-            className="qa-menu-button btn bg-gray-100 px-2 py-1.5 text-gray-700 dark:bg-slate-800 dark:text-slate-200"
-            onClick={() => api.getState().dispatch({ type: "open_dialog", dialog: "menu" })}
-          >
-            ☰
-          </button>
+      <header className="qa-app-header flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-2 dark:border-slate-800">
+        <div className="flex shrink-0 items-center gap-2">
+          <MenuToggle />
           <span className="qa-app-title flex items-center gap-1.5 font-semibold">
             <i className="qa-app-logo qa-rainbow bi bi-megaphone-fill" aria-hidden="true" />
             Yammer
           </span>
         </div>
-        {/* Mobile-only panel toggle. */}
-        <div className="qa-panel-toggle flex gap-1 md:hidden">
-          <button
-            type="button"
-            aria-pressed={showChat}
-            className={cx(
-              "qa-panel-toggle-chat btn px-2.5 py-1 text-xs",
-              showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
-            )}
-            onClick={() => api.getState().dispatch({ type: "set_panel", panel: "chat" })}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            aria-pressed={!showChat}
-            className={cx(
-              "qa-panel-toggle-document btn px-2.5 py-1 text-xs",
-              !showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
-            )}
-            onClick={() => api.getState().dispatch({ type: "set_panel", panel: "document" })}
-          >
-            Document
-          </button>
+        <div className="flex min-w-0 items-center gap-3">
+          <AccountName />
+          {/* Mobile-only panel toggle. */}
+          <div className="qa-panel-toggle flex shrink-0 gap-1 md:hidden">
+            <button
+              type="button"
+              aria-pressed={showChat}
+              className={cx(
+                "qa-panel-toggle-chat btn px-2.5 py-1 text-xs",
+                showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
+              )}
+              onClick={() => api.getState().dispatch({ type: "set_panel", panel: "chat" })}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              aria-pressed={!showChat}
+              className={cx(
+                "qa-panel-toggle-document btn px-2.5 py-1 text-xs",
+                !showChat ? "bg-blue-500 text-white dark:bg-blue-600" : "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300",
+              )}
+              onClick={() => api.getState().dispatch({ type: "set_panel", panel: "document" })}
+            >
+              Document
+            </button>
+          </div>
         </div>
       </header>
 

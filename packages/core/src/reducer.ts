@@ -540,8 +540,9 @@ export function applyAction(
 
     case "go_home": {
       // Muted, not paused: the paused wake-word spotter would keep the mic open.
+      // A workspace dialog left open would otherwise reappear over the home page.
       const muted = applyAction(state, { type: "set_listening", state: "muted" }, ctx);
-      return { state: muted.state, effects: [...muted.effects, { type: "show_home" }] };
+      return { state: { ...muted.state, openDialog: null }, effects: [...muted.effects, { type: "show_home" }] };
     }
 
     case "reload_page":
