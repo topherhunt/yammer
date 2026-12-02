@@ -28,15 +28,19 @@ const STEPS = [
   { icon: "bi-check2-circle", title: "It happens", body: "The edit lands in your document, highlighted, or the answer appears in the chat." },
 ];
 
+/** The brand returns home: `onBrand` for an in-app view switch, `brandHref` for a
+ * plain link from a page outside the app; with neither it is static text. */
 export function HomeLayout({
   navLeft,
   navRight,
   onBrand,
+  brandHref,
   children,
 }: {
   navLeft?: ReactNode;
-  navRight: ReactNode;
+  navRight?: ReactNode;
   onBrand?: () => void;
+  brandHref?: string;
   children: ReactNode;
 }) {
   const brand = (
@@ -54,6 +58,10 @@ export function HomeLayout({
             <button type="button" className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold" onClick={onBrand}>
               {brand}
             </button>
+          ) : brandHref ? (
+            <a href={brandHref} className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold">
+              {brand}
+            </a>
           ) : (
             <span className="qa-nav-home flex items-center gap-1.5 text-lg font-semibold">{brand}</span>
           )}
@@ -65,7 +73,7 @@ export function HomeLayout({
   );
 }
 
-export function HomeContent({ cta, footerStart }: { cta: ReactNode; footerStart?: ReactNode }) {
+export function HomeContent({ cta }: { cta: ReactNode }) {
   return (
     <main className="mx-auto flex max-w-5xl flex-col items-center gap-16 px-6 py-12">
       <section className="flex flex-col items-center gap-5 text-center">
@@ -99,16 +107,30 @@ export function HomeContent({ cta, footerStart }: { cta: ReactNode; footerStart?
         <CommandCards />
       </section>
 
-      <footer className="flex gap-4 text-sm text-gray-500 dark:text-slate-400">
-        {footerStart}
-        <a href="/privacy-policy" className="hover:underline">
-          Privacy
-        </a>
-        <a href="/terms-of-service" className="hover:underline">
-          Terms
-        </a>
-      </footer>
+      <SiteFooter />
     </main>
+  );
+}
+
+/** `home` adds a Home link, for pages other than the home page. */
+export function SiteFooter({ home }: { home?: boolean }) {
+  return (
+    <footer className="qa-site-footer flex gap-4 text-sm text-gray-500 dark:text-slate-400">
+      {home && (
+        <a href="/" className="qa-footer-home hover:underline">
+          Home
+        </a>
+      )}
+      <a href="/about" className="qa-footer-about hover:underline">
+        About
+      </a>
+      <a href="/privacy-policy" className="qa-footer-privacy hover:underline">
+        Privacy
+      </a>
+      <a href="/terms-of-service" className="qa-footer-terms hover:underline">
+        Terms
+      </a>
+    </footer>
   );
 }
 
@@ -123,11 +145,6 @@ export function HomePage() {
       <DialogHost />
       <Notice />
       <HomeContent
-        footerStart={
-          <button type="button" className="qa-footer-feedback hover:underline" onClick={() => api.getState().dispatch({ type: "draft_feedback" })}>
-            Send feedback
-          </button>
-        }
         cta={
           <>
             <button

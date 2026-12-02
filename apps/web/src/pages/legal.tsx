@@ -2,28 +2,11 @@
 // main.tsx). Plain-language and truthful to what the app actually does. Replace
 // the contact line with a real address before going public.
 
-import type { ReactNode } from "react";
-
-function LegalShell(props: { title: string; children: ReactNode }) {
-  return (
-    <div className="mx-auto max-w-2xl px-6 py-12 text-slate-800 dark:text-slate-200">
-      <a href="/" className="text-sm text-sky-600 hover:underline">
-        &larr; Back to Yammer
-      </a>
-      <h1 className="mt-6 mb-2 text-3xl font-semibold">{props.title}</h1>
-      <p className="mb-8 text-sm text-slate-500">Last updated: November 2026</p>
-      <div className="space-y-5 leading-relaxed">{props.children}</div>
-    </div>
-  );
-}
-
-function H2(props: { children: ReactNode }) {
-  return <h2 className="mt-8 text-xl font-semibold">{props.children}</h2>;
-}
+import { H2, StaticPage } from "./static-page";
 
 export function PrivacyPolicy() {
   return (
-    <LegalShell title="Privacy Policy">
+    <StaticPage title="Privacy Policy" updated="November 2026">
       <p>
         Yammer is a voice-driven writing assistant. This policy explains what we
         collect and why, in plain language.
@@ -84,13 +67,13 @@ export function PrivacyPolicy() {
 
       <H2>Contact</H2>
       <p>Questions? Contact the person who operates your Yammer instance.</p>
-    </LegalShell>
+    </StaticPage>
   );
 }
 
 export function TermsOfService() {
   return (
-    <LegalShell title="Terms of Service">
+    <StaticPage title="Terms of Service" updated="November 2026">
       <p>By using Yammer you agree to these terms.</p>
 
       <H2>The service</H2>
@@ -137,6 +120,6 @@ export function TermsOfService() {
 
       <H2>Contact</H2>
       <p>Questions? Contact the person who operates your Yammer instance.</p>
-    </LegalShell>
+    </StaticPage>
   );
 }

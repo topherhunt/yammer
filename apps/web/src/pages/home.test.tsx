@@ -36,6 +36,14 @@ describe("home page", () => {
     expect(container.querySelector(".qa-home-page .qa-wake-word")?.textContent).toContain("Yammer, wake up");
   });
 
+  it("the footer links to About, Privacy, and Terms, with no Home or Send feedback link", () => {
+    const { store } = makeTestStore({ screen: "home" });
+    const { container } = render(<App store={store} />);
+
+    const links = [...container.querySelectorAll(".qa-home-page .qa-site-footer > *")].map((el) => el.getAttribute("href"));
+    expect(links).toEqual(["/about", "/privacy-policy", "/terms-of-service"]);
+  });
+
   it("the enter button shows the workspace and starts listening", () => {
     const { store } = makeTestStore({ initial: openDoc, screen: "home" });
     const { container } = render(<App store={store} />);
@@ -79,11 +87,12 @@ describe("home page", () => {
     expect(container.querySelector(".qa-home-page .qa-dialog-settings .qa-settings-signout")).not.toBeNull();
   });
 
-  it("the footer's Send feedback link opens an empty feedback form, and sending says so", async () => {
+  it("the menu's Send feedback item opens an empty feedback form on the home page, and sending says so", async () => {
     const { store, api } = makeTestStore({ screen: "home" });
     const { container } = render(<App store={store} />);
 
-    fireEvent.click(container.querySelector(".qa-home-page .qa-footer-feedback") as HTMLButtonElement);
+    fireEvent.click(container.querySelector(".qa-home-nav .qa-menu-button") as HTMLButtonElement);
+    fireEvent.click(container.querySelector(".qa-home-page .qa-menu-feedback") as HTMLButtonElement);
     const message = container.querySelector(".qa-home-page .qa-dialog-feedback .qa-feedback-message") as HTMLTextAreaElement;
     expect(message.value).toBe("");
     expect((container.querySelector(".qa-feedback-log") as HTMLInputElement).checked).toBe(false);
