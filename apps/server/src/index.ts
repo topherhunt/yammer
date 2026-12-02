@@ -25,7 +25,7 @@ import {
 } from "./stt/bridge";
 import { openOpenAiUpstream } from "./stt/upstream";
 import { attachSttUpgrade } from "./stt/upgrade";
-import { configureAlerts, reportError } from "./alerts";
+import { configureAdminEmail, configureAlerts, reportError } from "./alerts";
 
 configureAlerts(process.env.HEALTHCHECK_URL);
 // Node's default for both is to print and exit; this alerts first, then exits (systemd restarts the service).
@@ -48,6 +48,11 @@ const webRoot = fileURLToPath(new URL("../web/", SERVER_ROOT));
 // OAuth callback from the public https URL.
 const host = isProd ? requireEnv("HOST") : undefined;
 const publicUrl = isProd ? requireEnv("PUBLIC_URL") : undefined;
+// Dev without them only logs admin emails (alerts.ts).
+configureAdminEmail(
+  isProd ? requireEnv("MAILGUN_API_KEY") : process.env.MAILGUN_API_KEY,
+  isProd ? requireEnv("ADMIN_EMAIL") : process.env.ADMIN_EMAIL,
+);
 // Comma-separated sign-in allowlist; unset or blank lets any Google account in.
 const allowedEmailList = (process.env.ALLOWED_EMAILS ?? "")
   .split(",")

@@ -424,8 +424,8 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     return c.json(log);
   });
 
-  // Feedback for the developer: stored, then announced by a warning and the
-  // healthcheck's fail ping, which carry only its id (read it with npm run feedback).
+  // Feedback for the developer: stored, then announced by a warning and an email to
+  // the admin, which carry only its id (read it with npm run feedback).
   // A non-null clientLog means the user chose to include the session's diagnostic log.
   app.post("/api/feedback", async (c) => {
     const user = requireUser(c);

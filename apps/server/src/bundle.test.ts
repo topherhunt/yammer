@@ -53,6 +53,8 @@ describe("production bundle", () => {
         OPENAI_API_KEY: "unused",
         ANTHROPIC_API_KEY: "unused",
         TAVILY_API_KEY: "unused",
+        MAILGUN_API_KEY: "unused",
+        ADMIN_EMAIL: "admin@example.com",
       },
     });
     child.stdout!.on("data", (d) => (output += d));
