@@ -222,13 +222,25 @@
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 1rem;
   line-height: 1.6;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem;
+}
+
+/* Tailwind's md breakpoint: phones keep the narrower side padding. */
+@media (min-width: 768px) {
+  .qa-document-editor .cm-scroller {
+    padding: 0.5rem 1rem;
+  }
 }
 
 /* About a line and a half of room below the last line (with the scroller's padding),
    so the end of the document reads as the end. Matches DocumentPanel's edit margin. */
 .qa-document-editor .cm-content {
   padding-bottom: 2em;
+}
+
+/* Drops CodeMirror's 6px per-line inset so the text lines up with the title above it. */
+.qa-document-editor .cm-line {
+  padding: 0;
 }
 
 .qa-document-editor .cm-focused {

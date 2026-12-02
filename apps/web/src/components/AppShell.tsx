@@ -20,7 +20,7 @@ export function AppShell() {
 
   return (
     <div className="qa-app-shell flex h-screen flex-col bg-white text-gray-900 dark:bg-slate-900 dark:text-slate-100">
-      <header className="qa-app-header flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-2 dark:border-slate-800">
+      <header className="qa-app-header flex items-center justify-between gap-3 border-b border-gray-200 px-2 py-2 md:px-4 dark:border-slate-800">
         <div className="flex shrink-0 items-center gap-2">
           <MenuToggle />
           <span className="qa-app-title flex items-center gap-1.5 font-semibold">

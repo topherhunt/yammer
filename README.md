@@ -2,7 +2,9 @@
 
 A voice-driven, AI-driven text editor: write, edit, AI-chat, and research using only your voice. Mouse and keyboard work everywhere but are never *required*. Built for a friend with ALS.
 
-> **Status:** early and under active development. It works end to end locally, but it isn't deployed or production-hardened yet.
+<https://yammer.topherhunt.com/>
+
+![Yammer screenshot](docs/screenshot.jpg)
 
 ## How it works
 
