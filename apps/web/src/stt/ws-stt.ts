@@ -59,7 +59,7 @@ export interface WsSttOptions {
    * bounded exponential; overridable so tests can drop the wait. */
   reconnectDelayMs?: (attempt: number) => number;
   /** Submit an utterance whose transcript hasn't grown for this long, even though
-   * the VAD still hears speech (quiet background chatter can hold it open). Default 5000. */
+   * the VAD still hears speech (quiet background chatter can hold it open). Default 3000. */
   wordStallMs?: number;
 }
 
@@ -117,7 +117,7 @@ export class WsSttClient implements SttProvider {
     this.maxReconnectAttempts = opts.maxReconnectAttempts ?? 5;
     this.reconnectDelayMs =
       opts.reconnectDelayMs ?? ((attempt) => Math.min(8000, 250 * 2 ** attempt));
-    this.wordStallMs = opts.wordStallMs ?? 5000;
+    this.wordStallMs = opts.wordStallMs ?? 3000;
     opts.mic.onFrame((frame) => this.onMicFrame(frame));
     opts.vad.onSpeechStart(() => {
       this.speaking = true;

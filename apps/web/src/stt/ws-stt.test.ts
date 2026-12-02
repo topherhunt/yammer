@@ -179,12 +179,12 @@ describe("word stall (background chatter holds the VAD open)", () => {
   const commits = (h: ReturnType<typeof makeClient>) =>
     h.socket.sentControl.filter((m) => (m as { type: string }).type === "commit").length;
 
-  it("sends the utterance 5s after the last new word while the VAD still hears speech, and keeps listening", () => {
+  it("sends the utterance 3s after the last new word while the VAD still hears speech, and keeps listening", () => {
     const { h, finals } = speaking();
     h.socket.server({ type: "interim", text: "hello" });
-    vi.advanceTimersByTime(4999);
+    vi.advanceTimersByTime(2999);
     h.socket.server({ type: "interim", text: "hello there" }); // a new word restarts the countdown
-    vi.advanceTimersByTime(4999);
+    vi.advanceTimersByTime(2999);
     expect(finals).toEqual([]);
 
     vi.advanceTimersByTime(1);
