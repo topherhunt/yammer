@@ -107,7 +107,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     bg: "bg-fuchsia-100 dark:bg-fuchsia-400/15",
     fg: "text-fuchsia-500 dark:text-fuchsia-300",
     title: "Feedback",
-    examples: ["Tell the developer the mic keeps cutting me off.", "Include my session log.", "Send it."],
+    examples: ["Send feedback: the mic keeps cutting me off.", "Include my session log.", "Send it."],
     note: "Yammer writes it up in a form and waits for you to say \"send it\". Prefer typing? Use Send feedback at the bottom of the home page.",
   },
 ];

@@ -993,9 +993,9 @@ export const cases: EvalCase[] = [
     },
   },
   {
-    name: "'tell the developer...' drafts feedback in the user's words, without sending it or attaching the log",
+    name: "'send feedback: ...' drafts feedback in the user's words, without sending it or attaching the log",
     docText: "Working on the introduction paragraph.",
-    transcript: "Tell the developer the mic keeps cutting me off.",
+    transcript: "Send feedback: the mic keeps cutting me off.",
     assert: ({ actions }) => {
       const draft = pick(actions, "draft_feedback");
       const message = draft.message ?? "";

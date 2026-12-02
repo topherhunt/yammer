@@ -341,7 +341,7 @@ export function DialogHost() {
       <DialogFrame key="feedback" title="Send feedback" qa="qa-dialog-feedback" onClose={close} bodyRef={bodyRef}>
         <div className="flex flex-col gap-3 text-sm text-gray-700 dark:text-slate-200">
           <p className="text-gray-600 dark:text-slate-300">
-            Tell the developer what works, what doesn't, or what you wish Yammer did. Say "send it" when it reads right.
+            Say what works, what doesn't, or what you wish Yammer did. Say "send it" when it reads right.
           </p>
           <textarea
             aria-label="Your feedback"
